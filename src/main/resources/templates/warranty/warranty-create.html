@@ -180,8 +180,9 @@
                         <label class="form-label-custom text-primary">Số Serial / IMEI (Quét mã vạch hoặc nhập)*</label>
                         <div class="input-group">
                             <span class="input-group-text bg-white"><i class="bi bi-upc-scan"></i></span>
+                            <!-- KHONG dat data-scan-upper: serial co hoa-thuong lan lon hop le (vd W3Hi75YH..., WKS75ProTA...) -->
                             <input type="text" id="serialNumber"
-                                   class="form-control form-control-custom text-uppercase fw-bold text-primary js-scan"
+                                   class="form-control form-control-custom fw-bold text-primary js-scan"
                                    placeholder="Nhập Serial để kiểm tra bảo hành..."
                                    onkeypress="if(event.key === 'Enter') checkSerial()">
                             <button class="btn btn-primary fw-bold px-4" type="button" id="btnCheckSerial"

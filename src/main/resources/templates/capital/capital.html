@@ -158,7 +158,7 @@
 
     <!-- HÀNG 2: TÀI SẢN & CÔNG NỢ -->
     <div class="row g-3 mb-3">
-        <div class="col-md-3">
+        <div class="col-6 col-lg">
             <div class="cap-card">
                 <div class="cap-label"><span class="cap-icon bg-info-subtle text-info"><i
                         class="bi bi-wallet2"></i></span> Tiền quỹ hiện có
@@ -167,10 +167,8 @@
                      th:text="${#numbers.formatDecimal(summary.fundBalance, 0, 'COMMA', 0, 'POINT') + '₫'}">0₫
                 </div>
                 <div class="cap-sub">
-                    TM: <span
-                        th:text="${#numbers.formatDecimal(summary.cashBalance, 0, 'COMMA', 0, 'POINT') + '₫'}"></span>
-                    · NH: <span
-                        th:text="${#numbers.formatDecimal(summary.bankBalance, 0, 'COMMA', 0, 'POINT') + '₫'}"></span>
+                    = Tổng thu <b th:text="${#numbers.formatDecimal(summary.totalReceipt, 0, 'COMMA', 0, 'POINT') + '₫'}"></b>
+                    − Tổng chi <b th:text="${#numbers.formatDecimal(summary.totalPayment, 0, 'COMMA', 0, 'POINT') + '₫'}"></b>
                 </div>
                 <div class="cap-sub" th:if="${summary.salesReceived != null}">
                     <i class="bi bi-bag-check text-success"></i> Đã thu bán hàng:
@@ -178,7 +176,7 @@
                 </div>
             </div>
         </div>
-        <div class="col-md-3">
+        <div class="col-6 col-lg">
             <div class="cap-card">
                 <div class="cap-label"><span class="cap-icon bg-warning-subtle text-warning"><i
                         class="bi bi-boxes"></i></span> Vốn nằm trong tồn kho
@@ -189,7 +187,7 @@
                 <div class="cap-sub">Giá trị hàng tồn theo giá vốn</div>
             </div>
         </div>
-        <div class="col-md-3">
+        <div class="col-6 col-lg">
             <div class="cap-card">
                 <div class="cap-label"><span class="cap-icon bg-info-subtle text-info"><i
                         class="bi bi-arrow-down-left-square"></i></span> Khách còn nợ (phải thu)
@@ -200,7 +198,18 @@
                 <div class="cap-sub">Tiền hàng khách chưa trả</div>
             </div>
         </div>
-        <div class="col-md-3">
+        <div class="col-6 col-lg">
+            <div class="cap-card">
+                <div class="cap-label"><span class="cap-icon bg-warning-subtle text-warning"><i
+                        class="bi bi-truck"></i></span> Trả trước NCC (hàng đang về)
+                </div>
+                <div class="cap-value text-warning"
+                     th:text="${#numbers.formatDecimal(summary.supplierPrepaid, 0, 'COMMA', 0, 'POINT') + '₫'}">0₫
+                </div>
+                <div class="cap-sub">Tiền đã trả cho phiếu nhập chưa vào kho</div>
+            </div>
+        </div>
+        <div class="col-6 col-lg">
             <div class="cap-card">
                 <div class="cap-label"><span class="cap-icon bg-danger-subtle text-danger"><i
                         class="bi bi-arrow-up-right-square"></i></span> Nợ NCC (phải trả)
@@ -214,7 +223,7 @@
     </div>
 
     <!-- CƠ CẤU TÀI SẢN -->
-    <div class="row g-3 mb-3" th:with="totAsset=${summary.inventoryValue.add(summary.receivables).add(summary.fundBalance.signum() > 0 ? summary.fundBalance : T(java.math.BigDecimal).ZERO)}">
+    <div class="row g-3 mb-3" th:with="totAsset=${summary.inventoryValue.add(summary.receivables).add(summary.supplierPrepaid).add(summary.fundBalance.signum() > 0 ? summary.fundBalance : T(java.math.BigDecimal).ZERO)}">
         <div class="col-12">
             <div class="cap-card">
                 <div class="cap-label"><span class="cap-icon bg-primary-subtle text-primary"><i class="bi bi-pie-chart"></i></span> Cơ cấu tài sản hiện có</div>
@@ -227,6 +236,8 @@
                              th:style="'background:#f59e0b;width:' + ${summary.inventoryValue.doubleValue() / totAsset.doubleValue() * 100} + '%'"></div>
                         <div th:if="${summary.receivables.signum() > 0}"
                              th:style="'background:#3b82f6;width:' + ${summary.receivables.doubleValue() / totAsset.doubleValue() * 100} + '%'"></div>
+                        <div th:if="${summary.supplierPrepaid.signum() > 0}"
+                             th:style="'background:#a855f7;width:' + ${summary.supplierPrepaid.doubleValue() / totAsset.doubleValue() * 100} + '%'"></div>
                     </div>
                     <div class="d-flex flex-wrap gap-4 small">
                         <span><i class="bi bi-square-fill" style="color:#06b6d4"></i> Tiền quỹ:
@@ -235,6 +246,8 @@
                             <b th:text="${#numbers.formatDecimal(summary.inventoryValue,0,'COMMA',0,'POINT') + '₫'}"></b></span>
                         <span><i class="bi bi-square-fill" style="color:#3b82f6"></i> Phải thu:
                             <b th:text="${#numbers.formatDecimal(summary.receivables,0,'COMMA',0,'POINT') + '₫'}"></b></span>
+                        <span th:if="${summary.supplierPrepaid.signum() > 0}"><i class="bi bi-square-fill" style="color:#a855f7"></i> Trả trước NCC:
+                            <b th:text="${#numbers.formatDecimal(summary.supplierPrepaid,0,'COMMA',0,'POINT') + '₫'}"></b></span>
                     </div>
                 </div>
                 <div th:unless="${totAsset.signum() > 0}" class="text-muted small mt-2">Chưa đủ dữ liệu để vẽ cơ cấu tài sản.</div>
@@ -252,7 +265,7 @@
                 <div class="cap-value text-primary"
                      th:text="${#numbers.formatDecimal(summary.netWorth, 0, 'COMMA', 0, 'POINT') + '₫'}">0₫
                 </div>
-                <div class="cap-sub">= Tiền quỹ + Tồn kho + Phải thu − Phải trả</div>
+                <div class="cap-sub">= Tiền quỹ + Tồn kho + Phải thu + Trả trước NCC − Phải trả</div>
             </div>
         </div>
         <div class="col-md-6">
@@ -283,7 +296,8 @@
             <b>Cách hoạt động:</b> Mỗi lần bỏ thêm tiền vào kinh doanh, hãy bấm <b>Góp vốn</b> (ghi phiếu thu lý do
             "Nhận vốn góp"). Mỗi lần lấy tiền ra dùng việc riêng, hãy bấm <b>Rút vốn</b> (ghi phiếu chi lý do "Rút vốn").
             Nhờ vậy bạn luôn biết chính xác mình đã bỏ vào / rút ra bao nhiêu. <b>Vốn thực</b> đã tính cả tiền khách còn
-            nợ và trừ tiền mình nợ nhà cung cấp, nên phản ánh sát nhất số vốn thực tế bạn đang có.
+            nợ, cả tiền <b>đã trả trước cho nhà cung cấp mà hàng chưa về kho</b>, và trừ tiền mình nợ nhà cung cấp,
+            nên phản ánh sát nhất số vốn thực tế bạn đang có.
         </div>
     </div>
 

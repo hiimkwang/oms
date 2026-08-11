@@ -40,4 +40,12 @@ public interface ReceiptRepository extends JpaRepository<Receipt, Long> {
     // CÔNG NỢ PHẢI TRẢ NCC: tổng (tiền nhập - đã trả) toàn bộ phiếu nhập còn hiệu lực
     @Query("SELECT COALESCE(SUM(r.totalAmount - COALESCE(r.amountPaid, 0)), 0) FROM Receipt r WHERE r.status != 'CANCELLED'")
     BigDecimal sumSupplierPayables();
+
+    // TRẢ TRƯỚC NCC (hàng đang về): tiền ĐÃ TRẢ cho phiếu nhập CHƯA vào kho.
+    // Tiền đã ra khỏi quỹ nhưng hàng chưa được tính vào giá trị tồn kho, nên nếu không cộng
+    // khoản này thì "Vốn thực" bị hụt đúng bằng số đã trả trước (bất đối xứng với phần còn nợ,
+    // vốn đã được tính vào công nợ phải trả).
+    @Query("SELECT COALESCE(SUM(COALESCE(r.amountPaid, 0)), 0) FROM Receipt r " +
+            "WHERE r.status != 'CANCELLED' AND (r.importStatus IS NULL OR r.importStatus <> 'COMPLETED')")
+    BigDecimal sumSupplierPrepaid();
 }

@@ -626,39 +626,19 @@
     if(map[c]) return e.shiftKey?map[c][1]:map[c][0];
     return null;
   }
-  // Giải-Telex: đưa ký tự tiếng Việt do bộ gõ tạo về ASCII gốc (W->Ư biến ngược Ư->W, aa->â biến ngược â->aa...).
-  function reverseTelexChar(ch){
-    if(ch==='đ') return 'dd';
-    if(ch==='Đ') return 'DD';
-    const nfd=ch.normalize('NFD'); const base=nfd[0]; const marks=nfd.slice(1);
-    if(!/[a-zA-Z]/.test(base) || marks.length===0) return ch;
-    const has=m=>marks.indexOf(m)!==-1;
-    let tone='';
-    if(has('́')) tone='s'; else if(has('̀')) tone='f'; else if(has('̉')) tone='r';
-    else if(has('̃')) tone='x'; else if(has('̣')) tone='j';
-    const lower=base.toLowerCase(); let keys;
-    if(has('̛')){ keys = lower==='o' ? 'ow' : (lower==='u' ? 'w' : base); }
-    else if(has('̂')){ keys=base+base; }
-    else if(has('̆')){ keys=base+'w'; }
-    else keys=base;
-    if(base===base.toUpperCase()){ keys=keys.toUpperCase(); tone=tone.toUpperCase(); }
-    return keys+tone;
-  }
-  function deTelex(s){ if(!s) return s; let out=''; for(const ch of s){ out += ch.charCodeAt(0)<128 ? ch : reverseTelexChar(ch); } return out; }
-
+  // Chống bộ gõ tiếng Việt cho ô quét mã: dùng CHUNG /js/scan-input.js (OMSScan).
+  // Trước đây file này giữ một bản giải-Telex riêng, nhưng cách đó đảo sai thứ tự phím dấu
+  // (quét "WMSC" -> "WSMC"). OMSScan theo dõi từng thay đổi nên giữ đúng thứ tự đã gõ.
+  // Ô nào cần IN HOA thì tự đặt data-scan-upper trong HTML. KHÔNG ép IN HOA ở đây:
+  // SKU và serial có hoa-thường lẫn lộn HỢP LỆ (vd AULAF108Pro, W3Hi75YH..., WKS75ProTA...).
   function attachScan(el, onEnter){
+    if(!el) return;
+    if(window.OMSScan){ window.OMSScan.harden(el, onEnter); return; }
+    // Dự phòng nếu scan-input.js chưa nạp được: vẫn chạy được, chỉ không chống bộ gõ.
     el.setAttribute('autocomplete','off'); el.setAttribute('spellcheck','false');
-    function sanitize(){
-      const v=el.value, c=deTelex(v);
-      if(c!==v){ const atEnd=el.selectionStart===v.length && el.selectionEnd===v.length;
-        el.value=c; if(atEnd){ try{ el.selectionStart=el.selectionEnd=c.length; }catch(e){} } }
-    }
-    el.addEventListener('input', e=>{ if(!e.isComposing) sanitize(); });
-    el.addEventListener('compositionend', sanitize);
     el.addEventListener('keydown', e=>{
-      if(e.key==='Enter'){ sanitize(); e.preventDefault(); onEnter(el.value); }
+      if(e.key==='Enter'){ e.preventDefault(); onEnter(el.value.trim()); }
     });
-    el.addEventListener('blur', sanitize);
   }
 
   /* ---------- Sự kiện ---------- */

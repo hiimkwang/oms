@@ -25,13 +25,14 @@ public class CapitalSummary {
     // Giá trị hàng tồn kho hiện tại tính theo GIÁ VỐN (vốn đang nằm trong hàng hóa)
     private BigDecimal inventoryValue;
 
-    // Tiền mặt hiện có (toàn thời gian)
-    private BigDecimal cashBalance;
+    // Tổng đã THU (mọi phiếu thu, toàn thời gian) — không phân biệt tiền mặt / ngân hàng
+    private BigDecimal totalReceipt;
 
-    // Tiền ngân hàng hiện có (toàn thời gian)
-    private BigDecimal bankBalance;
+    // Tổng đã CHI (mọi phiếu chi, toàn thời gian) — không phân biệt tiền mặt / ngân hàng
+    private BigDecimal totalPayment;
 
-    // Tổng tiền quỹ hiện có = tiền mặt + ngân hàng
+    // Tiền quỹ hiện có = tổng thu − tổng chi.
+    // CHỦ ĐÍCH: chỉ MỘT quỹ duy nhất; tiền mặt và tiền ngân hàng đều là TIỀN nên không tách.
     private BigDecimal fundBalance;
 
     // Tổng tiền đã THU từ bán hàng (các phiếu thu lý do "Thu tiền bán hàng")
@@ -46,7 +47,11 @@ public class CapitalSummary {
     // Công nợ mình còn nợ NCC (phải trả)
     private BigDecimal payables;
 
-    // Vốn thực = tiền quỹ + tồn kho + phải thu - phải trả
+    // Tiền ĐÃ TRẢ cho phiếu nhập CHƯA vào kho ("hàng đang về").
+    // Là TÀI SẢN: tiền đã ra khỏi quỹ nhưng hàng chưa nằm trong giá trị tồn kho.
+    private BigDecimal supplierPrepaid;
+
+    // Vốn thực = tiền quỹ + tồn kho + phải thu + trả trước NCC - phải trả
     private BigDecimal netWorth;
 
     // Chênh lệch so với vốn ròng đã bỏ vào ( = netWorth - netCapital )

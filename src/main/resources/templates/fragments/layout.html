@@ -23,6 +23,11 @@
             --sidebar-active-border: #3b82f6;
             --accent: #3b82f6;
             --accent-strong: #2563eb;
+            /* Đưa tông "primary" của Bootstrap về accent của web NGAY TỪ BIẾN GỐC.
+               Nhờ vậy bg-primary / text-primary / border-primary vẫn tôn trọng
+               các lớp bg-opacity-* / text-opacity-* / border-opacity-*. */
+            --bs-primary: #3b82f6;
+            --bs-primary-rgb: 59, 130, 246;
             --body-bg: #f6f8fb;
             --text-muted: #94a3b8;
             --sidebar-width: 270px;
@@ -452,10 +457,10 @@
         .btn-primary:hover, .btn-primary:focus, .btn-primary:active { background:#1d4ed8 !important; border-color:#1d4ed8 !important; }
         .btn-success { box-shadow:0 2px 8px rgba(22,163,74,.22); }
         .btn-sm { border-radius:8px; }
-        /* Đồng bộ MỌI lớp "primary" của Bootstrap về tông accent của web (bỏ xanh #3b82f6 mặc định) */
-        .bg-primary { background-color:var(--accent) !important; }
-        .text-primary { color:var(--accent) !important; }
-        .border-primary { border-color:var(--accent) !important; }
+        /* Tông "primary" đã được đồng bộ về accent qua --bs-primary-rgb ở :root.
+           KHÔNG ghi đè cứng background-color/color/border-color ở đây: làm vậy sẽ vô hiệu hoá
+           bg-opacity-*/text-opacity-*/border-opacity-*, khiến badge dạng
+           "bg-primary bg-opacity-10 text-primary" thành chữ xanh trên nền xanh đặc -> không đọc được. */
         .btn-outline-primary {
             --bs-btn-color:var(--accent-strong); --bs-btn-border-color:var(--accent);
             --bs-btn-hover-bg:var(--accent-strong); --bs-btn-hover-border-color:var(--accent-strong);

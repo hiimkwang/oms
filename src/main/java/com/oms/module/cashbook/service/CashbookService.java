@@ -247,15 +247,13 @@ public class CashbookService {
 
         BigDecimal inventoryValue = nz(inventoryRepository.sumTotalInventoryValue());
 
-        // Số dư tiền mặt / ngân hàng toàn thời gian (toàn hệ thống)
-        BigDecimal cashIn = nz(cashRepo.sumByMethodAndType(CashTransaction.PaymentMethod.CASH, CashTransaction.TransactionType.RECEIPT));
-        BigDecimal cashOut = nz(cashRepo.sumByMethodAndType(CashTransaction.PaymentMethod.CASH, CashTransaction.TransactionType.PAYMENT));
-        BigDecimal bankIn = nz(cashRepo.sumByMethodAndType(CashTransaction.PaymentMethod.BANK, CashTransaction.TransactionType.RECEIPT));
-        BigDecimal bankOut = nz(cashRepo.sumByMethodAndType(CashTransaction.PaymentMethod.BANK, CashTransaction.TransactionType.PAYMENT));
+        // TIỀN QUỸ: gộp CHUNG một quỹ, KHÔNG tách tiền mặt / ngân hàng — tất cả đều là TIỀN.
+        // Cộng theo LOẠI phiếu trên toàn bộ giao dịch nên không phiếu nào bị bỏ sót
+        // (cách tính cũ lọc theo paymentMethod = CASH/BANK nên phiếu thiếu phương thức bị mất khỏi quỹ).
+        BigDecimal totalIn = nz(cashRepo.sumAmountByType(CashTransaction.TransactionType.RECEIPT));
+        BigDecimal totalOut = nz(cashRepo.sumAmountByType(CashTransaction.TransactionType.PAYMENT));
 
-        BigDecimal cashBalance = cashIn.subtract(cashOut);
-        BigDecimal bankBalance = bankIn.subtract(bankOut);
-        BigDecimal fundBalance = cashBalance.add(bankBalance);
+        BigDecimal fundBalance = totalIn.subtract(totalOut);
         BigDecimal currentAssets = fundBalance.add(inventoryValue);
 
         // Tổng tiền đã thu từ bán hàng (để hiển thị riêng trên trang Vốn)
@@ -263,9 +261,12 @@ public class CashbookService {
 
         BigDecimal receivables = nz(orderRepository.sumCustomerReceivables());
         BigDecimal payables = nz(receiptRepository.sumSupplierPayables());
+        BigDecimal supplierPrepaid = nz(receiptRepository.sumSupplierPrepaid());
 
-        // Vốn thực = tiền quỹ + tồn kho + khách còn nợ mình - mình còn nợ NCC
-        BigDecimal netWorth = currentAssets.add(receivables).subtract(payables);
+        // Vốn thực = tiền quỹ + tồn kho + khách còn nợ mình + trả trước NCC - mình còn nợ NCC.
+        // Phải cộng "trả trước NCC" vì tiền đó đã rời quỹ nhưng hàng chưa vào tồn kho;
+        // thiếu nó thì Vốn thực (và Chênh lệch) bị hụt đúng bằng số đã trả trước.
+        BigDecimal netWorth = currentAssets.add(receivables).add(supplierPrepaid).subtract(payables);
         BigDecimal growth = netWorth.subtract(netCapital);
 
         return CapitalSummary.builder()
@@ -273,13 +274,14 @@ public class CashbookService {
                 .totalWithdrawn(withdrawn)
                 .netCapital(netCapital)
                 .inventoryValue(inventoryValue)
-                .cashBalance(cashBalance)
-                .bankBalance(bankBalance)
+                .totalReceipt(totalIn)
+                .totalPayment(totalOut)
                 .fundBalance(fundBalance)
                 .salesReceived(salesReceived)
                 .currentAssets(currentAssets)
                 .receivables(receivables)
                 .payables(payables)
+                .supplierPrepaid(supplierPrepaid)
                 .netWorth(netWorth)
                 .growth(growth)
                 .build();

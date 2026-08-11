@@ -55,6 +55,12 @@ public interface CashTransactionRepository extends JpaRepository<CashTransaction
             @Param("start") LocalDateTime start,
             @Param("end") LocalDateTime end);
 
+    // 2b. Tổng số tiền của một LOẠI (Thu/Chi) TOÀN THỜI GIAN, KHÔNG phân biệt phương thức.
+    //     Dùng cho Tiền quỹ ở trang Quản lý vốn: tiền mặt và ngân hàng đều là TIỀN, gộp làm một quỹ.
+    //     Cố ý không lọc theo paymentMethod để phiếu có paymentMethod = NULL vẫn được tính.
+    @Query("SELECT COALESCE(SUM(t.amount), 0) FROM CashTransaction t WHERE t.type = :type")
+    BigDecimal sumAmountByType(@Param("type") CashTransaction.TransactionType type);
+
     // 3. Tính tổng theo PHƯƠNG THỨC và LOẠI (Để tính số dư Tiền mặt / Tiền gửi hiện tại)
     @Query("SELECT COALESCE(SUM(t.amount), 0) FROM CashTransaction t " +
             "WHERE t.paymentMethod = :method AND t.type = :type")
