@@ -20,7 +20,10 @@
     recStartTs:0, autoStopTimer:null,
     rafId:null, frames:0, fpsTs:0,
     scanBusy:false, frameCounter:0, lastBox:null, lastBoxTs:0,
-    lastTracking:"", mime:"", ext:"webm", audioCtx:null, dirHandle:null
+    lastTracking:"", mime:"", ext:"webm", audioCtx:null, dirHandle:null,
+    items:[],                   // dòng sản phẩm của đơn đang mở (để nhắc quét mã / serial)
+    warnText:null, warnTimer:null,
+    ddItems:[], ddIndex:-1, searchTimer:null, lastSearchQuery:""   // gợi ý sản phẩm khi gõ tay
   };
 
   /* ---------- ZXing (quét vận đơn qua camera) ---------- */
@@ -187,6 +190,12 @@
     $('startBtn').disabled=true; $('stopSysBtn').disabled=false;
     state.fpsTs=performance.now(); state.frames=0;
     renderLoop();
+    // Lần trước lỡ rời trang khi đang có đơn dở -> hỏi tiếp tục luôn
+    const pend=loadPendingOrder();
+    if(pend && !state.order){
+      if(window.confirm('Đơn '+pend.orderCode+(pend.trackingCode?' (vận đơn '+pend.trackingCode+')':'')+' đang đóng gói dở từ lần trước.\n\nTIẾP TỤC đơn này?')) await resumeOrder(pend.orderCode, pend.trackingCode);
+      else clearPendingOrder();
+    }
   }
 
   async function stopSystem(){
@@ -217,16 +226,41 @@
     return `${p(d.getDate())}/${p(d.getMonth()+1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;}
 
   function drawOverlay(ctx,w,h){
-    const fs=Math.round(h/24);
-    ctx.font=`bold ${fs}px Segoe UI,sans-serif`; ctx.textBaseline='top';
+    // Chữ nhỏ hơn trước (h/24 -> h/34) để không chiếm khung hình
+    const fs=Math.round(h/34);
+    ctx.font=`bold ${fs}px Segoe UI,sans-serif`; ctx.textBaseline='top'; ctx.textAlign='left';
     ctx.lineWidth=Math.max(2,fs/8); ctx.strokeStyle='rgba(0,0,0,.7)';
     const t=fmtTime(new Date());
-    ctx.strokeText(t,18,16); ctx.fillStyle='#ffe600'; ctx.fillText(t,18,16);
+    ctx.strokeText(t,14,12); ctx.fillStyle='#ffe600'; ctx.fillText(t,14,12);
     if(state.recording && state.order){
       const o='ĐƠN: '+(state.order.trackingCode||state.order.orderCode);
-      ctx.strokeText(o,18,16+fs*1.3); ctx.fillStyle='#ff5b5b'; ctx.fillText(o,18,16+fs*1.3);
-      ctx.fillStyle='#ef4444'; ctx.beginPath(); ctx.arc(w-40,40,12,0,7); ctx.fill();
-      ctx.fillStyle='#fff'; ctx.font=`bold ${Math.round(fs*0.8)}px sans-serif`; ctx.fillText('REC',w-112,28);
+      ctx.strokeText(o,14,12+fs*1.3); ctx.fillStyle='#ff5b5b'; ctx.fillText(o,14,12+fs*1.3);
+      const r=Math.max(6,Math.round(fs*0.4));
+      ctx.fillStyle='#ef4444'; ctx.beginPath(); ctx.arc(w-14-r,12+fs*0.55,r,0,7); ctx.fill();
+      ctx.font=`bold ${Math.round(fs*0.8)}px sans-serif`; ctx.fillStyle='#fff';
+      ctx.fillText('REC', w-14-r*2-6-ctx.measureText('REC').width, 12+fs*0.15);
+    }
+    // Sản phẩm + serial ĐÃ QUÉT: ghi ngay vào góc dưới-trái video (chữ nhỏ) để đối chiếu khi khiếu nại
+    if(state.order && state.items && state.items.length){
+      const f=Math.max(10,Math.round(h/44)); ctx.font=`${f}px Consolas,ui-monospace,monospace`;
+      const MAX=6, items=state.items;
+      const lines=items.slice(-MAX).map(it=>`${it.sku} x${it.quantity}${it.serialNumber?'  SN:'+it.serialNumber:''}`);
+      if(items.length>MAX) lines.unshift(`… +${items.length-MAX} SP khác`);
+      const lh=Math.round(f*1.3), pad=6;
+      let bw=0; lines.forEach(l=>{ bw=Math.max(bw, ctx.measureText(l).width); });
+      const bh=lines.length*lh+pad*2, by=h-bh-10;
+      ctx.fillStyle='rgba(0,0,0,.55)'; ctx.fillRect(10, by, bw+pad*2, bh);
+      ctx.fillStyle='#e2e8f0'; lines.forEach((l,i)=>ctx.fillText(l, 10+pad, by+pad+i*lh));
+    }
+    // Nhắc quét mã / serial: in vào video (giữa-trên, chữ nhỏ) để bằng chứng cho thấy lúc đó chưa quét đủ
+    if(state.order && state.warnText){
+      const tx='⚠ '+state.warnText, f=Math.round(fs*0.8);
+      ctx.font=`bold ${f}px Segoe UI,sans-serif`;
+      const bw=Math.min(w*0.55, ctx.measureText(tx).width+24), bh=Math.round(f*1.7);
+      ctx.fillStyle='rgba(245,158,11,.9)'; ctx.fillRect((w-bw)/2, 10, bw, bh);
+      ctx.fillStyle='#1f1300'; ctx.textBaseline='middle'; ctx.textAlign='center';
+      ctx.fillText(tx, w/2, 10+bh/2, bw-16);
+      ctx.textAlign='left'; ctx.textBaseline='top';
     }
   }
   function drawQrInto(ctx,cw,ch){
@@ -372,6 +406,11 @@
     let ex=null;
     try{ ex=await apiJSON(API+'/orders/by-tracking/'+encodeURIComponent(code)); }catch(e){}
     if(ex && ex.exists){
+      // Đơn NHÁP dở dang (lỡ bấm Back / tải lại trang) -> cho TIẾP TỤC thay vì bắt làm lại từ đầu
+      if(ex.status==='DRAFT' && !state.order
+         && window.confirm('Vận đơn '+code+' đã có đơn nháp '+ex.orderCode+' CHƯA HOÀN TẤT.\n\nTIẾP TỤC đóng gói đơn này? (video sẽ quay mới từ bây giờ)')){
+        await resumeOrder(ex.orderCode, code); return;
+      }
       // ĐÃ CÓ ĐƠN -> chỉ cảnh báo MỘT LẦN, KHÔNG tạo/không quay/không điền
       state.lastTracking=code;   // nhớ mã đã cảnh báo -> chống bắn toast liên tục
       errBeep();
@@ -388,7 +427,10 @@
       toast('Đã quét vận đơn '+code+' — bấm "Tạo đơn"'); return;
     }
     if(fromCamera) beep();
-    if(state.order){ await finishOrder(); }   // đóng đơn đang dở trước khi mở đơn mới
+    if(state.order){                           // đóng đơn đang dở trước khi mở đơn mới
+      const done=await finishOrder();
+      if(!done){ state.lastTracking=code; toast('Đơn hiện tại chưa hoàn tất nên chưa mở vận đơn '+code+'. Quét đủ rồi bấm "Hoàn tất đơn".','err'); return; }
+    }
     $('trackingInput').value=code;
     await createDraft(code);
   }
@@ -407,12 +449,14 @@
       state.order={orderCode:data.orderCode, trackingCode:trackingCode};
       state.videoSaved=false;   // đơn mới -> cho phép lưu video mới
       state.lastTracking=trackingCode;
+      savePendingOrder(); armBackTrap();
       $('orderCodeBox').textContent=data.orderCode;
       $('trackingInput').value=trackingCode||'';
       const link=$('openOrderLink'); link.href='/ui/orders/detail/'+data.orderCode; link.classList.remove('d-none');
       setState('rec','ĐANG GHI');
       $('skuInput').disabled=false; $('serialInput').disabled=false; $('finishBtn').disabled=false; $('saveRecipientBtn').disabled=false;
       renderItems(data);
+      startWarnTimer();
       if(state.running && !state.recording) startRecording();
       toast('Đã tạo đơn '+data.orderCode+' • đang ghi hình','ok');
       $('skuInput').focus();
@@ -441,8 +485,12 @@
   }
 
   // HOÀN TẤT ĐƠN: lưu người nhận + đảm bảo video đã lưu, rồi đóng đơn & reset panel.
+  // Trả về true nếu đơn đã được đóng, false nếu người dùng huỷ (còn thiếu quét)
   async function finishOrder(){
-    if(!state.order){ return; }
+    if(!state.order){ return true; }
+    // Chặn quên quét: đơn chưa có sản phẩm / còn thiếu serial -> hỏi lại trước khi đóng
+    const warn=scanWarningText();
+    if(warn && !window.confirm('⚠ '+warn.text+'\n\nBạn vẫn muốn HOÀN TẤT đơn này?')){ $('skuInput').focus(); return false; }
     // Flush ô đang gõ (vd giá vừa sửa) để lưu trước khi hoàn tất
     if(document.activeElement && document.activeElement.blur) document.activeElement.blur();
     // Tự lưu thông tin khách nếu người dùng đã nhập mà chưa bấm Lưu
@@ -456,26 +504,37 @@
     if(state.running){ setState('ready','SẴN SÀNG QUÉT VẬN ĐƠN'); }
     $('skuInput').disabled=true; $('serialInput').disabled=true; $('finishBtn').disabled=true; $('saveRecipientBtn').disabled=true;
     $('recTime').textContent='00:00';
+    stopWarnTimer();
     resetOrderPanel();
+    clearPendingOrder(); disarmBackTrap();
     toast('Đã hoàn tất đơn '+order.orderCode+(savedInfo?' • video: '+savedInfo:''),'ok');
+    return true;
   }
 
   /* ---------- Quét sản phẩm + serial ---------- */
   async function onSkuScanned(sku){
     sku=(sku||'').trim(); if(!sku) return;
     if(!state.order){ toast('Chưa có đơn. Hãy quét vận đơn trước.','err'); errBeep(); return; }
+    // Có khoảng trắng = chữ tự do (tên sản phẩm) -> không phải mã, chuyển sang tìm kiếm gợi ý
+    if(/\s/.test(sku)){ await searchProducts(sku); return; }
     if($('requireSerial').checked){
       // tra cứu để hiển thị tên, chờ serial
       try{
         const v=await apiJSON(API+'/lookup/'+encodeURIComponent(sku));
         state.pending={sku:v.sku, name:v.name, price:v.price};
         $('pendingBox').style.display='block';
-        $('pendingBox').innerHTML='⏳ Chờ serial cho: <b>'+v.name+'</b> ('+v.sku+'). Quét serial hoặc bấm Enter ở ô serial để bỏ qua.';
+        $('pendingBox').innerHTML='⏳ Chờ serial cho: <b>'+esc(v.name)+'</b> ('+esc(v.sku)+'). Quét serial hoặc bấm Enter ở ô serial để bỏ qua.';
         beep(); $('skuInput').value=''; $('serialInput').focus();
-      }catch(e){ errBeep(); $('pendingBox').style.display='block'; $('pendingBox').innerHTML='<span class="text-danger">✗ '+e.message+'</span>'; }
+        updateScanWarning();
+      }catch(e){
+        errBeep(); $('pendingBox').style.display='block';
+        $('pendingBox').innerHTML='<span class="text-danger">✗ '+esc(e.message)+'</span> — thử gõ tên sản phẩm để chọn từ gợi ý.';
+        await searchProducts(sku);   // mã lạ / barcode lỗi -> gợi ý theo tên/SKU gần giống
+      }
     }else{
-      await addItem(sku, null);
-      $('skuInput').value=''; $('skuInput').focus();
+      const ok=await addItem(sku, null);
+      if(ok){ $('skuInput').value=''; $('skuInput').focus(); }
+      else { await searchProducts(sku); }
     }
   }
   async function onSerialScanned(serial){
@@ -486,30 +545,35 @@
     state.pending=null; $('pendingBox').style.display='none';
     await addItem(sku, serial||null);
     $('serialInput').value=''; $('skuInput').value=''; $('skuInput').focus();
+    updateScanWarning();
   }
+  // Trả về true nếu thêm thành công (để ô quét biết có nên gợi ý tìm kiếm thay thế không)
   async function addItem(sku, serialNumber){
     try{
       const data=await apiJSON(API+'/orders/'+state.order.orderCode+'/items',
         {method:'POST',body:JSON.stringify({sku, serialNumber, quantity:1})});
-      renderItems(data); beep();
-    }catch(e){ errBeep(); toast('Không thêm được sản phẩm: '+e.message,'err'); }
+      renderItems(data); beep(); return true;
+    }catch(e){ errBeep(); toast('Không thêm được sản phẩm: '+e.message,'err'); return false; }
   }
 
   function fmtInt(n){ return Number(n||0).toLocaleString('vi-VN'); }
   function renderItems(data){
     const body=$('itemsBody');
+    state.items=(data && data.items) ? data.items : [];
+    const needSn=$('requireSerial').checked;
     if(!data.items || data.items.length===0){
       body.innerHTML='<div class="pk-empty"><i class="bi bi-inbox"></i>Chưa có sản phẩm — quét mã để thêm</div>';
     }else{
-      body.innerHTML=data.items.map(it=>`<div class="pk-item" data-id="${it.id}">
+      body.innerHTML=data.items.map(it=>`<div class="pk-item${needSn && !it.serialNumber ? ' no-sn' : ''}" data-id="${it.id}">
         <span class="nm">${esc(it.productName)}</span>
         <span class="qty">${it.quantity}</span>
-        <span class="sn">${esc(it.serialNumber||'—')}</span>
+        <span class="sn" title="${needSn && !it.serialNumber ? 'Chưa quét serial' : ''}">${esc(it.serialNumber||(needSn?'⚠ thiếu':'—'))}</span>
         <input class="pk-price-in" type="text" inputmode="numeric" data-id="${it.id}" value="${fmtInt(it.unitPrice)}" title="Sửa đơn giá (Enter)">
         <button class="pk-del" data-id="${it.id}" title="Xoá dòng">&times;</button>
       </div>`).join('');
     }
     $('totalBox').textContent=vnd(data.totalAmount);
+    updateScanWarning();
   }
   async function updateItemPrice(id, val){
     if(!state.order || !id) return;
@@ -531,6 +595,157 @@
         shippingAddress:$('recipientAddr').value }, orderInfoPayload()))});
       toast('Đã lưu thông tin khách.','ok'); renderItems(data);
     }catch(e){ toast('Lỗi lưu người nhận: '+e.message,'err'); }
+  }
+
+  /* ---------- Tiếp tục đơn dở dang + chặn rời trang khi đang đóng gói ---------- */
+  const PEND_KEY='pk-pending-order';
+  function savePendingOrder(){ try{ sessionStorage.setItem(PEND_KEY, JSON.stringify(state.order||null)); }catch(e){} }
+  function loadPendingOrder(){ try{ const o=JSON.parse(sessionStorage.getItem(PEND_KEY)||'null'); return o&&o.orderCode?o:null; }catch(e){ return null; } }
+  function clearPendingOrder(){ try{ sessionStorage.removeItem(PEND_KEY); }catch(e){} }
+
+  // Nạp lại đơn nháp từ OMS rồi tiếp tục quét / quay như đơn mới (video quay mới từ lúc này)
+  async function resumeOrder(orderCode, trackingCode){
+    try{
+      const data=await apiJSON(API+'/orders/'+encodeURIComponent(orderCode));
+      state.order={orderCode:data.orderCode, trackingCode:trackingCode||data.trackingCode||''};
+      state.videoSaved=false; state.lastTracking=state.order.trackingCode;
+      savePendingOrder(); armBackTrap();
+      $('orderCodeBox').textContent=data.orderCode; $('trackingInput').value=state.order.trackingCode;
+      const link=$('openOrderLink'); link.href='/ui/orders/detail/'+data.orderCode; link.classList.remove('d-none');
+      setState('rec','ĐANG GHI');
+      $('skuInput').disabled=false; $('serialInput').disabled=false; $('finishBtn').disabled=false; $('saveRecipientBtn').disabled=false;
+      renderItems(data); startWarnTimer();
+      if(state.running && !state.recording) startRecording();
+      toast('Tiếp tục đơn '+data.orderCode+' ('+(data.items||[]).length+' SP đã quét) • đang ghi hình','ok');
+      $('skuInput').focus();
+    }catch(e){ clearPendingOrder(); toast('Không nạp được đơn: '+e.message,'err'); }
+  }
+
+  // CHẶN NÚT BACK khi đang có đơn dở: đẩy 1 mục "bẫy" vào lịch sử trình duyệt; bấm Back (chuột/phím/Alt+←)
+  // chỉ nhảy về mục bẫy -> ta đẩy lại ngay và hiện hộp xác nhận TRONG TRANG. Trang không bị unload
+  // nên camera + video vẫn quay bình thường. Chỉ khi bấm "Thoát" (hoặc Enter) mới thực sự rời trang.
+  function armBackTrap(){ if(state.trapArmed) return; state.trapArmed=true; try{ history.pushState({pkTrap:1},''); }catch(e){} }
+  function disarmBackTrap(){
+    if(!state.trapArmed) return; state.trapArmed=false;
+    try{ if(history.state && history.state.pkTrap) history.back(); }catch(e){}   // gỡ mục bẫy, popstate sẽ bị bỏ qua vì trapArmed=false
+  }
+  let leaveTarget=null;   // {type:'back'} | {type:'href', href}
+  function showLeaveBox(target){
+    leaveTarget=target;
+    let box=$('pkLeaveBox');
+    if(!box){
+      box=document.createElement('div'); box.id='pkLeaveBox'; box.className='pk-leave';
+      box.innerHTML='<div class="pk-leave-card">'
+        +'<div class="t"><i class="bi bi-exclamation-triangle-fill"></i> Đơn đang đóng gói chưa hoàn tất</div>'
+        +'<div class="m" id="pkLeaveMsg"></div>'
+        +'<div class="b"><button type="button" class="btn btn-light border px-3" id="pkLeaveStay">Ở lại, quay tiếp <small class="text-muted">(Esc)</small></button>'
+        +'<button type="button" class="btn btn-danger px-3" id="pkLeaveGo">Thoát trang <small>(Enter)</small></button></div></div>';
+      document.body.appendChild(box);
+      $('pkLeaveStay').onclick=hideLeaveBox;
+      $('pkLeaveGo').onclick=doLeave;
+      box.addEventListener('keydown', e=>{ if(e.key==='Escape'){ e.preventDefault(); hideLeaveBox(); } });
+    }
+    $('pkLeaveMsg').textContent='Đơn '+(state.order?state.order.orderCode:'')+' đang quay video. Rời trang sẽ MẤT video đang quay (sản phẩm đã quét vẫn lưu trên đơn, có thể tiếp tục sau).';
+    box.style.display='flex'; $('pkLeaveGo').focus();
+  }
+  function hideLeaveBox(){ const b=$('pkLeaveBox'); if(b) b.style.display='none'; leaveTarget=null; $('skuInput').focus(); }
+  function doLeave(){
+    const t=leaveTarget; hideLeaveBox(); state.leaveOk=true; state.trapArmed=false;
+    if(t && t.type==='href') location.href=t.href;
+    else history.go(-2);   // -1 là mục bẫy (đã được đẩy lại sau popstate), -2 mới là trang trước
+  }
+  function bindLeaveGuard(){
+    window.addEventListener('popstate', ()=>{
+      if(state.order && state.trapArmed){ try{ history.pushState({pkTrap:1},''); }catch(e){} showLeaveBox({type:'back'}); }
+    });
+    // Link menu / link trong trang -> cùng hộp xác nhận (không dùng confirm() của trình duyệt)
+    document.addEventListener('click', e=>{
+      const a=e.target.closest && e.target.closest('a[href]');
+      if(!a || !state.order || state.leaveOk) return;
+      const href=a.getAttribute('href')||'';
+      if(!href || href.startsWith('#') || href.startsWith('javascript') || a.target==='_blank') return;
+      e.preventDefault(); e.stopPropagation();
+      showLeaveBox({type:'href', href:a.href});
+    }, true);
+    // Đóng tab / tải lại / gõ URL khác: trình duyệt không cho tự vẽ hộp riêng, chỉ có hộp chuẩn của trình duyệt
+    window.addEventListener('beforeunload', e=>{
+      if(!state.order || state.leaveOk) return;
+      e.preventDefault(); e.returnValue='Đơn đang đóng gói chưa hoàn tất.'; return e.returnValue;
+    });
+  }
+
+  /* ---------- Nhắc quét mã / serial (cảnh báo đè lên khung hình + bíp định kỳ) ---------- */
+  function scanWarningText(){
+    if(!state.order) return null;
+    const items=state.items||[];
+    if(items.length===0) return {text:'CHƯA QUÉT MÃ SẢN PHẨM', danger:true};
+    if(state.pending) return {text:'CHƯA QUÉT SERIAL: '+state.pending.name, danger:false};
+    if($('requireSerial').checked){
+      const miss=items.filter(it=>!it.serialNumber);
+      if(miss.length){
+        let names=miss.map(it=>it.productName).join(', ');
+        if(names.length>70) names=names.slice(0,70)+'…';
+        return {text:'CHƯA QUÉT SERIAL ('+miss.length+' SP): '+names, danger:false};
+      }
+    }
+    return null;
+  }
+  function updateScanWarning(){
+    const w=scanWarningText(); const el=$('scanWarn'); if(!el) return;
+    if(!w){ el.style.display='none'; state.warnText=null; return; }
+    el.style.display='flex'; el.classList.toggle('danger', !!w.danger);
+    $('scanWarnText').textContent=w.text; state.warnText=w.text;
+  }
+  // Mỗi 20s còn thiếu thì bíp 2 tiếng nhắc (tôn trọng công tắc Âm báo)
+  function startWarnTimer(){
+    stopWarnTimer();
+    state.warnTimer=setInterval(()=>{ if(state.order && state.warnText && $('beepOn').checked){ tone(900,0.1); setTimeout(()=>tone(900,0.1),170); } }, 20000);
+  }
+  function stopWarnTimer(){ if(state.warnTimer){ clearInterval(state.warnTimer); state.warnTimer=null; } updateScanWarning(); }
+
+  /* ---------- Gõ tay tìm sản phẩm (SP chưa có barcode / barcode lỗi) ---------- */
+  function hideDropdown(){ const d=$('skuDropdown'); if(d){ d.style.display='none'; d.innerHTML=''; } state.ddItems=[]; state.ddIndex=-1; }
+  function renderDropdown(list){
+    const d=$('skuDropdown'); if(!d) return;
+    state.ddItems=list; state.ddIndex=list.length?0:-1;
+    if(!list.length){ d.innerHTML='<div class="pk-dd-empty">Không tìm thấy sản phẩm phù hợp</div>'; d.style.display='block'; return; }
+    d.innerHTML=list.map((v,i)=>`<div class="pk-dd-item${i===0?' active':''}" data-i="${i}">
+      ${v.imageUrl?`<img src="${esc(v.imageUrl)}" alt="">`:'<span class="ph"><i class="bi bi-box-seam"></i></span>'}
+      <span class="tx"><span class="nm d-block">${esc(v.name)}</span><span class="sk">${esc(v.sku)}</span></span>
+      <span class="pr">${vnd(v.price)}<small>Tồn: ${fmtInt(v.stock)}</small></span></div>`).join('');
+    d.style.display='block';
+  }
+  function highlightDd(i){
+    const d=$('skuDropdown'); if(!d) return; state.ddIndex=i;
+    d.querySelectorAll('.pk-dd-item').forEach((el,k)=>el.classList.toggle('active',k===i));
+    const el=d.querySelector('.pk-dd-item.active'); if(el&&el.scrollIntoView) el.scrollIntoView({block:'nearest'});
+  }
+  async function searchProducts(q){
+    q=(q||'').trim();
+    if(q.length<2){ hideDropdown(); return; }
+    state.lastSearchQuery=q;
+    try{
+      const list=await apiJSON(API+'/search?keyword='+encodeURIComponent(q));
+      if(state.lastSearchQuery!==q) return;   // đã gõ tiếp -> bỏ kết quả cũ
+      renderDropdown(list||[]);
+    }catch(e){ hideDropdown(); }
+  }
+  function pickDropdown(i){
+    const v=state.ddItems[i]; if(!v) return;
+    hideDropdown(); $('skuInput').value='';
+    onSkuScanned(v.sku);
+  }
+  // Enter ở ô SKU: đang mở gợi ý -> chọn dòng khớp SKU gõ vào hoặc dòng đang chọn; không thì tra mã như quét
+  async function onSkuEnter(v){
+    clearTimeout(state.searchTimer);
+    const open=$('skuDropdown').style.display==='block' && state.ddItems.length;
+    if(open){
+      const typed=(v||'').trim().toLowerCase();
+      const exact=state.ddItems.findIndex(it=>(it.sku||'').toLowerCase()===typed);
+      pickDropdown(exact>=0?exact:Math.max(0,state.ddIndex)); return;
+    }
+    hideDropdown();
+    await onSkuScanned(v);
   }
 
   /* ---------- Lưu/khôi phục cấu hình (localStorage) ---------- */
@@ -650,12 +865,27 @@
     $('pickFolderBtn').onclick=pickFolder;
     $('saveRecipientBtn').onclick=saveRecipient;
     attachScan($('trackingInput'), v=>{ const c=(v||'').trim(); if(c) startTrackingFlow(c,false); });
-    attachScan($('skuInput'), v=>onSkuScanned(v));
+    attachScan($('skuInput'), v=>onSkuEnter(v));
+    // Gõ tay >=2 ký tự -> gợi ý sản phẩm (debounce 350ms: máy quét gõ xong + Enter trước khi gợi ý kịp hiện)
+    const skuEl=$('skuInput');
+    skuEl.addEventListener('input', ()=>{ clearTimeout(state.searchTimer);
+      const q=skuEl.value; if(q.trim().length<2){ hideDropdown(); return; }
+      state.searchTimer=setTimeout(()=>searchProducts(q), 350); });
+    skuEl.addEventListener('keydown', e=>{
+      const open=$('skuDropdown').style.display==='block' && state.ddItems.length;
+      if(e.key==='ArrowDown' && open){ e.preventDefault(); highlightDd((state.ddIndex+1)%state.ddItems.length); }
+      else if(e.key==='ArrowUp' && open){ e.preventDefault(); highlightDd((state.ddIndex-1+state.ddItems.length)%state.ddItems.length); }
+      else if(e.key==='Escape'){ hideDropdown(); }
+    });
+    $('skuDropdown').addEventListener('mousedown', e=>{ const it=e.target.closest('.pk-dd-item'); if(it){ e.preventDefault(); pickDropdown(Number(it.dataset.i)); } });
+    document.addEventListener('click', e=>{ if(!e.target.closest('#skuDropdown') && e.target!==skuEl) hideDropdown(); });
+    $('requireSerial').addEventListener('change', ()=>{ renderItems({items:state.items, totalAmount:$('totalBox').textContent.replace(/[^\d]/g,'')}); });
     attachScan($('serialInput'), v=>onSerialScanned(v));
     $('itemsBody').addEventListener('change', e=>{ if(e.target.classList && e.target.classList.contains('pk-price-in')) updateItemPrice(e.target.dataset.id, e.target.value); });
     $('itemsBody').addEventListener('keydown', e=>{ if(e.key==='Enter' && e.target.classList && e.target.classList.contains('pk-price-in')){ e.preventDefault(); e.target.blur(); } });
     $('itemsBody').addEventListener('click', e=>{ const b=e.target.closest && e.target.closest('.pk-del'); if(b) removeItemLine(b.dataset.id); });
     bindSettingsPersist();
+    bindLeaveGuard();
   }
 
   document.addEventListener('DOMContentLoaded', ()=>{

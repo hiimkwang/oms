@@ -229,6 +229,22 @@
         </div>
         <div class="col-md-6">
             <div class="chart-card shadow-sm border-0">
+                <div class="chart-title">Lợi nhuận gộp theo thời gian <span class="text-muted fw-normal">(Doanh thu − Giá vốn)</span></div>
+                <div style="height: 270px;">
+                    <canvas id="ov_grossProfitChart"></canvas>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="chart-card shadow-sm border-0">
+                <div class="chart-title">Lợi nhuận ròng theo thời gian <span class="text-muted fw-normal">(LN gộp + Thu khác − Chi phí)</span></div>
+                <div style="height: 270px;">
+                    <canvas id="ov_netProfitChart"></canvas>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="chart-card shadow-sm border-0">
                 <div class="chart-title">Top sản phẩm bán chạy</div>
                 <div style="height: 270px;">
                     <canvas id="ov_topProdChart"></canvas>
@@ -267,6 +283,22 @@
                 <div class="chart-title">Tỷ suất lợi nhuận (%)</div>
                 <div style="height: 270px;">
                     <canvas id="rev_marginChart"></canvas>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="chart-card shadow-sm border-0">
+                <div class="chart-title">Lợi nhuận gộp theo thời gian <span class="text-muted fw-normal">(Doanh thu − Giá vốn)</span></div>
+                <div style="height: 270px;">
+                    <canvas id="rev_grossProfitChart"></canvas>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="chart-card shadow-sm border-0">
+                <div class="chart-title">Lợi nhuận ròng theo thời gian <span class="text-muted fw-normal">(LN gộp + Thu khác − Chi phí)</span></div>
+                <div style="height: 270px;">
+                    <canvas id="rev_netProfitChart"></canvas>
                 </div>
             </div>
         </div>
@@ -433,6 +465,8 @@
             const branchData = /*[[${branchData}]]*/ [] || [];
 
             const marginData = /*[[${marginData}]]*/ [] || [];
+            const profitData = /*[[${profitData}]]*/ [] || [];           // Lợi nhuận ròng theo kỳ
+            const grossProfitData = /*[[${grossProfitData}]]*/ [] || []; // Lợi nhuận gộp theo kỳ
             const branchProfitData = /*[[${branchProfitData}]]*/ [] || [];
             const channelProfitData = /*[[${channelProfitData}]]*/ [] || [];
 
@@ -471,28 +505,75 @@
                 plugins: {legend: {position: 'right', labels: {boxWidth: 12, font: {size: 11}}}}
             };
 
-            const initChart = (id, type, labels, data, bg, extraOpts) => {
+            // Nút nhỏ góc phải mỗi biểu đồ cột/đường để đổi kiểu (đường <-> cột); nhớ lựa chọn theo từng biểu đồ
+            const chartTypeKey = (id) => 'rpt.chartType.' + id;
+            function addTypeToggle(el, id, chart) {
+                const card = el.closest('.chart-card');
+                const title = card ? card.querySelector('.chart-title') : null;
+                if (!title) return;
+                title.classList.add('d-flex', 'justify-content-between', 'align-items-center', 'gap-2');
+                const grp = document.createElement('div');
+                grp.className = 'btn-group flex-shrink-0';
+                const mk = (t, icon, tip) => {
+                    const b = document.createElement('button');
+                    b.type = 'button';
+                    b.title = tip;
+                    b.className = 'btn btn-outline-primary py-0 px-1 border-opacity-50' + (chart.config.type === t ? ' active' : '');
+                    b.style.cssText = 'font-size:10px;line-height:1.4;height:20px;min-width:24px;';
+                    b.innerHTML = '<i class="bi ' + icon + '"></i>';
+                    b.onclick = () => {
+                        chart.config.type = t;
+                        chart.update();
+                        grp.querySelectorAll('button').forEach(x => x.classList.remove('active'));
+                        b.classList.add('active');
+                        try { localStorage.setItem(chartTypeKey(id), t); } catch (e) {}
+                    };
+                    return b;
+                };
+                grp.append(mk('line', 'bi-graph-up', 'Biểu đồ đường'), mk('bar', 'bi-bar-chart-fill', 'Biểu đồ cột'));
+                title.appendChild(grp);
+            }
+
+            // lineColor: màu đường khi vẽ dạng line (bg có thể là mảng màu theo từng cột/điểm)
+            const initChart = (id, type, labels, data, bg, extraOpts, lineColor) => {
                 const el = document.getElementById(id);
-                if (el) new Chart(el, {
-                    type,
+                if (!el) return;
+                const switchable = type === 'bar' || type === 'line';
+                let t = type;
+                if (switchable) {
+                    try { const s = localStorage.getItem(chartTypeKey(id)); if (s === 'bar' || s === 'line') t = s; } catch (e) {}
+                }
+                const chart = new Chart(el, {
+                    type: t,
                     data: {
                         labels,
                         datasets: [{
                             data,
                             backgroundColor: bg,
-                            borderColor: type === 'line' ? bg : undefined,
+                            // Chỉ biểu đồ cột/đường mới cần màu đường; biểu đồ tròn giữ viền mặc định (trắng)
+                            borderColor: switchable ? (lineColor || (Array.isArray(bg) ? '#64748b' : bg)) : undefined,
                             tension: 0.3,
-                            // fill: type === 'line',
                             fill: false,
-                            borderRadius: type === 'bar' ? 4 : 0,
-                            maxBarThickness: type === 'bar' ? 40 : undefined
+                            borderRadius: 4,
+                            maxBarThickness: 40
                         }]
                     },
                     options: extraOpts
                 });
+                if (switchable) addTypeToggle(el, id, chart);
             };
 
+            // Cột LN: xanh khi dương, đỏ khi âm để nhìn ra ngay kỳ lỗ
+            const signColors = (arr, pos, neg) => (arr || []).map(v => Number(v) >= 0 ? pos : neg);
+            const grossColors = signColors(grossProfitData, '#0ea5e9', '#dc3545');
+            const netColors = signColors(profitData, '#198754', '#dc3545');
+
             initChart('ov_revChart', 'line', dateLabels, revData, '#3b82f6', commonOptions);
+            // Biểu đồ lợi nhuận: mặc định ĐƯỜNG; điểm/cột tô đỏ ở kỳ âm
+            initChart('ov_grossProfitChart', 'line', dateLabels, grossProfitData, grossColors, commonOptions, '#0ea5e9');
+            initChart('ov_netProfitChart', 'line', dateLabels, profitData, netColors, commonOptions, '#198754');
+            initChart('rev_grossProfitChart', 'line', dateLabels, grossProfitData, grossColors, commonOptions, '#0ea5e9');
+            initChart('rev_netProfitChart', 'line', dateLabels, profitData, netColors, commonOptions, '#198754');
             initChart('ov_orderChart', 'line', dateLabels, orderData, '#198754', commonOptions);
             initChart('ov_aovChart', 'bar', dateLabels, aovData, '#0dcaf0', commonOptions);
             initChart('ov_topProdChart', 'bar', topProdLabels, topProdData, '#3b82f6', horizOptions);

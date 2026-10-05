@@ -4,6 +4,7 @@ import com.oms.constant.CommonConstants.OrderStatusConstant;
 import com.oms.constant.CommonConstants.PaymentStatusConstant;
 import com.oms.module.customer.entity.Customer;
 import com.oms.module.customer.repository.CustomerRepository;
+import com.oms.module.customer.service.CustomerService;
 import com.oms.module.order.entity.Order;
 import com.oms.module.order.entity.OrderActivity;
 import com.oms.module.order.entity.OrderDetail;
@@ -14,6 +15,7 @@ import com.oms.module.packing.dto.PackingRecipientRequest;
 import com.oms.module.product.entity.Product;
 import com.oms.module.product.entity.ProductVariant;
 import com.oms.module.product.repository.ProductVariantRepository;
+import com.oms.utility.TextUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.core.Authentication;
@@ -36,9 +38,12 @@ import java.util.UUID;
 public class PackingService {
 
     public static final String WALK_IN_CODE = "KHACHLE";
+    /** Ghi chú đánh dấu khách do trạm đóng gói tự tạo (để biết có thể xoá khi gộp vào khách trùng SĐT). */
+    public static final String AUTO_NOTE = "Khách tạo tự động từ trạm đóng gói";
 
     private final OrderRepository orderRepository;
     private final CustomerRepository customerRepository;
+    private final CustomerService customerService;
     private final ProductVariantRepository variantRepository;
 
     /** Lấy (hoặc tạo nếu chưa có) khách "Khách lẻ" mặc định để gắn cho đơn đóng gói. */
@@ -64,17 +69,11 @@ public class PackingService {
     /** Tạo đơn nháp mới từ vận đơn quét được. */
     @Transactional
     public Order createDraftFromPacking(PackingOrderRequest req) {
-        // Mỗi đơn đóng gói tạo 1 khách RIÊNG theo rule chung KH{timestamp} (giống tạo khách nhanh),
-        // thay vì dùng chung 1 khách "KHACHLE". Thông tin người nhận (nếu có) điền luôn.
-        Customer customer = new Customer();
-        customer.setCode("KH" + System.currentTimeMillis());
-        String rName = emptyToNull(req.getRecipientName());
-        customer.setFullName(rName != null ? rName : "Khách lẻ");
-        customer.setPhone(emptyToNull(req.getRecipientPhone()));
-        customer.setShipAddressDetail(emptyToNull(req.getShippingAddress()));
-        customer.setCustomerGroup("Khách lẻ");
-        customer.setNote("Khách tạo tự động từ trạm đóng gói");
-        customer = customerRepository.save(customer);
+        // Có SĐT -> dồn về khách đã có cùng SĐT; chưa có -> tạo khách riêng KH{timestamp}
+        // (không dùng chung 1 khách "KHACHLE"). Thông tin người nhận (nếu có) điền luôn.
+        String address = TextUtil.normalizeAddress(req.getShippingAddress());
+        Customer customer = customerService.findOrCreateForOrder(
+                req.getRecipientName(), req.getRecipientPhone(), address, AUTO_NOTE);
 
         String code = "DH" + System.currentTimeMillis() + "-"
                 + UUID.randomUUID().toString().substring(0, 4).toUpperCase();
@@ -88,7 +87,7 @@ public class PackingService {
                 .referenceCode(emptyToNull(req.getReferenceCode()))
                 .salesChannelCode(emptyToNull(req.getSalesChannelCode()))
                 .branchId(req.getBranchId())
-                .shippingAddress(composeRecipient(req.getRecipientName(), req.getRecipientPhone(), req.getShippingAddress()))
+                .shippingAddress(composeRecipient(req.getRecipientName(), req.getRecipientPhone(), address))
                 .note(emptyToNull(req.getNote()))
                 .totalAmount(BigDecimal.ZERO)
                 .discountAmount(BigDecimal.ZERO)
@@ -202,22 +201,48 @@ public class PackingService {
     @Transactional
     public Order updateRecipient(String orderCode, PackingRecipientRequest req) {
         Order order = getDraftOrder(orderCode);
-        // Đồng bộ thông tin người nhận vào KHÁCH RIÊNG của đơn (bỏ qua khách chung KHACHLE cũ nếu có)
+        String rName = emptyToNull(req.getRecipientName());
+        String rPhone = TextUtil.normalizePhone(req.getRecipientPhone());
+        String rAddr = TextUtil.normalizeAddress(req.getShippingAddress());
+
         Customer c = order.getCustomer();
+        // 1) Nhập SĐT trùng với khách ĐÃ CÓ (khác khách đang gắn) -> chuyển đơn sang khách đó,
+        //    không để 2 hồ sơ cùng SĐT. Khách tạm do trạm đóng gói tạo và không còn đơn khác thì xoá.
+        if (rPhone != null) {
+            Customer existing = customerService.findByPhone(rPhone).orElse(null);
+            if (existing != null && (c == null || !existing.getId().equals(c.getId()))) {
+                customerService.fillBlanks(existing, rName, rPhone, rAddr);
+                customerRepository.save(existing);
+                order.setCustomer(existing);
+                Customer old = c;
+                c = existing;
+                if (old != null && !WALK_IN_CODE.equals(old.getCode()) && AUTO_NOTE.equals(old.getNote())) {
+                    orderRepository.saveAndFlush(order); // ghi customer_id mới xuống DB trước khi đếm
+                    if (orderRepository.countByCustomer_Id(old.getId()) == 0) {
+                        customerRepository.delete(old);  // khách tạm không còn đơn nào -> dọn luôn
+                    }
+                }
+            }
+        }
+        // 2) Đồng bộ thông tin người nhận vào khách của đơn (bỏ qua khách chung KHACHLE cũ nếu có)
         if (c != null && !WALK_IN_CODE.equals(c.getCode())) {
-            String rName = emptyToNull(req.getRecipientName());
-            if (rName != null) c.setFullName(rName);
-            String rPhone = emptyToNull(req.getRecipientPhone());
-            if (rPhone != null) c.setPhone(rPhone);
-            String rAddr = emptyToNull(req.getShippingAddress());
-            if (rAddr != null) c.setShipAddressDetail(rAddr);
+            // Khách do trạm đóng gói tự tạo -> ghi đè thoải mái; khách quản lý tay -> chỉ điền chỗ còn trống
+            boolean autoCustomer = AUTO_NOTE.equals(c.getNote());
+            boolean blankName = c.getFullName() == null || c.getFullName().isBlank()
+                    || "Khách lẻ".equalsIgnoreCase(c.getFullName().trim());
+            if (rName != null && (autoCustomer || blankName)) c.setFullName(rName);
+            // Cùng SĐT (chỉ khác hoa-thường/khoảng trắng) thì giữ nguyên SĐT đang có
+            if (rPhone != null && !TextUtil.phoneKey(rPhone).equals(TextUtil.phoneKey(c.getPhone()))) c.setPhone(rPhone);
+            if (rAddr != null && (autoCustomer || c.getShipAddressDetail() == null || c.getShipAddressDetail().isBlank())) {
+                c.setShipAddressDetail(rAddr);
+            }
             customerRepository.save(c);
         }
         // Cập nhật mã đơn sàn / nguồn đơn / chi nhánh nếu người dùng nhập/sửa ở trạm đóng gói
         if (emptyToNull(req.getReferenceCode()) != null) order.setReferenceCode(req.getReferenceCode().trim());
         if (emptyToNull(req.getSalesChannelCode()) != null) order.setSalesChannelCode(req.getSalesChannelCode().trim());
         if (req.getBranchId() != null) order.setBranchId(req.getBranchId());
-        order.setShippingAddress(composeRecipient(req.getRecipientName(), req.getRecipientPhone(), req.getShippingAddress()));
+        order.setShippingAddress(composeRecipient(rName, rPhone, rAddr));
         if (req.getNote() != null) order.setNote(emptyToNull(req.getNote()));
         order.getDetails().size(); // nạp details trong transaction để tránh LazyInitializationException khi build response
         return orderRepository.save(order);
@@ -253,6 +278,17 @@ public class PackingService {
         return resolveVariant(code != null ? code : "");
     }
 
+    /**
+     * Tìm biến thể theo TÊN / SKU / barcode gõ tay (khi sản phẩm chưa có barcode hoặc barcode lỗi).
+     * Giới hạn số dòng để dropdown ở trạm đóng gói gọn.
+     */
+    public java.util.List<ProductVariant> searchVariants(String keyword, int limit) {
+        String k = keyword != null ? keyword.trim() : "";
+        if (k.length() < 2) return java.util.List.of();
+        java.util.List<ProductVariant> all = variantRepository.searchAndFilterVariants(k, null, null, null, null, null);
+        return all.size() > limit ? all.subList(0, limit) : all;
+    }
+
     /** Tìm biến thể theo SKU trước, không thấy thì theo barcode. */
     private ProductVariant resolveVariant(String code) {
         String c = code != null ? code.trim() : "";
@@ -264,6 +300,14 @@ public class PackingService {
         }
         if (v == null) throw new RuntimeException("Không tìm thấy sản phẩm có mã: " + code);
         return v;
+    }
+
+    /** Nạp đơn nháp kèm chi tiết để trạm đóng gói tiếp tục làm (đơn không còn Nháp thì báo lỗi). */
+    @Transactional(readOnly = true)
+    public Order loadDraftOrder(String orderCode) {
+        Order order = getDraftOrder(orderCode);
+        order.getDetails().size();
+        return order;
     }
 
     // ------------------------------------------------------------

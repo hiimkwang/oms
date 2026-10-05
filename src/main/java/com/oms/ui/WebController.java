@@ -323,6 +323,17 @@ public class WebController {
         Receipt receipt = receiptService.getReceiptByCode(code);
         model.addAttribute("order", receipt);
         model.addAttribute("branches", branchService.findAll());
+        // Giá bán / giá vốn HIỆN TẠI của từng SKU để đối chiếu với đơn giá nhập của phiếu
+        java.util.List<String> skus = new java.util.ArrayList<>();
+        if (receipt.getDetails() != null) receipt.getDetails().forEach(d -> skus.add(d.getSku()));
+        model.addAttribute("variantMap", productService.findVariantsBySkus(skus));
+        // Hệ số dịch ngược "giá vốn nhập" -> "đơn giá gốc" (chưa phân bổ ship / chiết khấu), cùng công thức với modal sửa phiếu
+        java.math.BigDecimal iAmt = receipt.getItemsAmount() != null ? receipt.getItemsAmount() : java.math.BigDecimal.ZERO;
+        java.math.BigDecimal iDisc = receipt.getDiscount() != null ? receipt.getDiscount() : java.math.BigDecimal.ZERO;
+        java.math.BigDecimal iShip = receipt.getShippingFee() != null ? receipt.getShippingFee() : java.math.BigDecimal.ZERO;
+        java.math.BigDecimal tot = iAmt.subtract(iDisc).add(iShip);
+        model.addAttribute("rawFactor", tot.signum() > 0 && iAmt.signum() > 0
+                ? iAmt.divide(tot, 8, java.math.RoundingMode.HALF_UP) : java.math.BigDecimal.ONE);
         return "import/import-detail";
     }
 

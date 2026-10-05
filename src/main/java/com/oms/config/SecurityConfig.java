@@ -39,6 +39,8 @@ public class SecurityConfig {
                         .requestMatchers("/ui/reconciliation/**", "/ui/reconciliation").hasRole("ADMIN")
                         .requestMatchers("/api/v1/reconciliation/**").hasRole("ADMIN")
                         .requestMatchers("/ui/tools/selling-pricing").hasRole("ADMIN")
+                        // Cấu hình phí sàn (lưu từ trang Phân tích giá & Lãi sàn) -> chỉ ADMIN được ghi/đọc
+                        .requestMatchers("/api/v1/tools/config/**").hasRole("ADMIN")
 
                         // Các trang còn lại (Bán hàng, Đơn hàng, Dashboard...) thì cả STAFF và ADMIN đều được vào
                         .anyRequest().authenticated()

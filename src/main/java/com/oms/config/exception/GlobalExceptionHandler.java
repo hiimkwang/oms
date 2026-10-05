@@ -9,6 +9,7 @@ import org.springframework.security.authorization.AuthorizationDeniedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -68,6 +69,14 @@ public class GlobalExceptionHandler {
         // Phòng trường hợp message rỗng/null
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(Map.of("message", (msg != null && !msg.isBlank()) ? msg : "Yêu cầu không hợp lệ."));
+    }
+
+    // File tĩnh không tồn tại (ảnh /media/... đã xoá, hoặc bot quét lỗ hổng gõ bừa /media/.env, /media/time.php...)
+    // -> 404 bình thường, chỉ log DEBUG; không phải lỗi hệ thống nên không ghi ERROR kèm stacktrace.
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<Map<String, String>> handleNoResource(NoResourceFoundException ex) {
+        log.debug("Không có file tĩnh: {}", ex.getResourcePath());
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("message", "Không tìm thấy tài nguyên."));
     }
 
     @ExceptionHandler(Exception.class)

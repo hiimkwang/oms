@@ -291,9 +291,11 @@
                         <table class="table table-hover align-middle mb-0">
                             <thead class="bg-light">
                             <tr class="text-muted small">
-                                <th style="width: 45%" class="ps-3">Sản phẩm</th>
+                                <th style="width: 34%" class="ps-3">Sản phẩm</th>
                                 <th class="text-center">Số lượng</th>
-                                <th class="text-end">Đơn giá nhập</th>
+                                <th class="text-end" title="Đơn giá nhà cung cấp, chưa phân bổ ship / chiết khấu">Đơn giá gốc</th>
+                                <th class="text-end" title="Giá vốn nhập = đơn giá gốc đã phân bổ ship / chiết khấu">Giá vốn nhập</th>
+                                <th class="text-end" title="Giá bán đang niêm yết của biến thể">Giá bán hiện tại</th>
                                 <th class="text-center">Bảo hành</th>
                                 <th class="text-end pe-3">Thành tiền</th>
                             </tr>
@@ -322,8 +324,18 @@
                                     </div>
                                 </td>
                                 <td class="text-center fw-medium" th:text="${itemQty}"></td>
-                                <td class="text-end"
+                                <td class="text-end text-muted"
+                                    th:text="${#numbers.formatDecimal(itemPrice * rawFactor, 0, 'COMMA', 0, 'POINT')} + '₫'"></td>
+                                <td class="text-end fw-medium"
                                     th:text="${#numbers.formatDecimal(itemPrice, 0, 'COMMA', 0, 'POINT')} + '₫'"></td>
+                                <td class="text-end" th:with="v=${variantMap[item.sku]}">
+                                    <span th:if="${v != null and v.price != null}" class="fw-bold text-success"
+                                          th:text="${#numbers.formatDecimal(v.price, 0, 'COMMA', 0, 'POINT')} + '₫'"></span>
+                                    <div th:if="${v != null and v.price != null and v.price > 0 and itemPrice > 0}" class="text-muted"
+                                         style="font-size: 11px;"
+                                         th:text="'Lãi gộp ' + ${#numbers.formatDecimal((v.price - itemPrice) * 100 / itemPrice, 0, 'COMMA', 1, 'POINT')} + '%'"></div>
+                                    <span th:if="${v == null or v.price == null}" class="text-muted" title="Biến thể không còn / chưa có giá bán">---</span>
+                                </td>
                                 <td class="text-center"><span class="badge bg-light text-dark border"
                                                               th:text="${item.warrantyMonths + ' tháng'}"></span></td>
                                 <td class="text-end fw-bold text-dark pe-3"

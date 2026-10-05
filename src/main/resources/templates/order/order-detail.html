@@ -536,8 +536,11 @@
                 </div>
                 <div class="fw-bold text-dark small mb-1">Địa chỉ nhận hàng</div>
                 <div class="text-dark small lh-base view-element" id="rightShippingAddress">Khách mua tại quầy</div>
+                <!-- Địa chỉ dán từ PDF hay bị xuống dòng -> tự gộp về 1 dòng (backend cũng chuẩn hoá lại) -->
                 <textarea id="editShippingAddress" class="form-control form-control-custom edit-element"
-                          rows="2"></textarea>
+                          rows="2"
+                          onpaste="setTimeout(() => { this.value = this.value.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').replace(/\s+,/g, ',').replace(/,\s*/g, ', ').trim(); }, 0)"
+                          onchange="this.value = this.value.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').replace(/\s+,/g, ',').replace(/,\s*/g, ', ').trim()"></textarea>
 
                 <div class="edit-element">
                     <hr class="my-3 text-muted">
@@ -1182,12 +1185,16 @@
                 if (isEdit) {
                     snBoxHtml = item.showWarranty ? `
                         <div class="sn-warranty-box">
-                            <div class="d-flex align-items-end gap-3 flex-wrap">
-                                <div style="flex: 1 1 320px; min-width: 220px;">
+                            <!-- 2 ô cùng 1 hàng, cùng kích thước (giống màn Tạo đơn) -->
+                            <div class="row g-2 align-items-end">
+                                <div class="col-9">
                                     <div class="sn-label"><i class="bi bi-upc-scan me-1"></i>Số Serial / IMEI</div>
-                                    <input type="text" class="form-control form-control-sm js-scan" placeholder="Nhập số serial sản phẩm..." value="${item.serialNumber || ''}" onchange="editCart[${index}].serialNumber=this.value.trim()">
+                                    <div class="input-group input-group-sm">
+                                        <input type="text" class="form-control js-scan" placeholder="Nhập số serial sản phẩm..." value="${item.serialNumber || ''}" onchange="editCart[${index}].serialNumber=this.value.trim()">
+                                        <span class="input-group-text px-2"><i class="bi bi-upc"></i></span>
+                                    </div>
                                 </div>
-                                <div style="flex: 0 0 140px;">
+                                <div class="col-3">
                                     <div class="sn-label"><i class="bi bi-shield-check me-1"></i>Bảo hành</div>
                                     <div class="input-group input-group-sm">
                                         <input type="text" class="form-control text-center" placeholder="0" value="${new Intl.NumberFormat('en-US').format(item.warrantyMonths || 0)}" oninput="formatNumberInput(this)" onchange="editCart[${index}].warrantyMonths=parseNumber(this.value)">

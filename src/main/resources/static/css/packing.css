@@ -154,3 +154,35 @@
 
 /* ---- Offcanvas cfg ---- */
 #pkSettings .pk-lbl{ margin-top:2px; }
+
+/* ---------- Gợi ý sản phẩm khi gõ tay ở ô quét SKU ---------- */
+.pk-dropdown{ position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:30;background:#fff;border:1px solid var(--line);
+  border-radius:12px;box-shadow:var(--sh-lg);max-height:280px;overflow:auto; }
+.pk-dd-item{ display:flex;align-items:center;gap:10px;padding:8px 12px;cursor:pointer;border-bottom:1px solid #f1f5f9; }
+.pk-dd-item:last-child{ border-bottom:0; }
+.pk-dd-item:hover,.pk-dd-item.active{ background:#eef2ff; }
+.pk-dd-item img,.pk-dd-item .ph{ width:34px;height:34px;border-radius:8px;object-fit:cover;background:#f1f5f9;flex:0 0 34px;
+  display:flex;align-items:center;justify-content:center;color:#94a3b8; }
+.pk-dd-item .tx{ min-width:0;flex:1 1 auto; }
+.pk-dd-item .nm{ font-weight:600;font-size:.84rem;line-height:1.25;white-space:normal; }
+.pk-dd-item .sk{ font-size:.72rem;color:var(--muted);font-family:ui-monospace,Consolas,monospace; }
+.pk-dd-item .pr{ margin-left:auto;text-align:right;font-size:.78rem;white-space:nowrap;color:#0f172a;font-weight:700; }
+.pk-dd-item .pr small{ display:block;font-weight:500;color:var(--muted); }
+.pk-dd-empty{ padding:12px;font-size:.82rem;color:var(--muted);text-align:center; }
+
+/* ---------- Cảnh báo nhắc quét mã / serial đè lên khung hình ---------- */
+.pk-warn{ position:absolute;left:50%;bottom:18px;transform:translateX(-50%);z-index:3;display:flex;align-items:center;gap:10px;
+  padding:10px 18px;border-radius:12px;background:rgba(245,158,11,.95);color:#1f1300;font-weight:800;font-size:.95rem;
+  letter-spacing:.02em;box-shadow:0 8px 24px rgba(0,0,0,.35);animation:pkwarn 1s infinite;max-width:92%;text-align:center; }
+.pk-warn.danger{ background:rgba(220,38,38,.95);color:#fff; }
+.pk-warn i{ font-size:1.25rem; }
+@keyframes pkwarn{ 0%,100%{opacity:1} 50%{opacity:.55} }
+/* Dòng sản phẩm bật "Có serial" nhưng chưa có serial -> tô đỏ cột serial */
+.pk-item.no-sn .sn{ color:#dc2626;font-weight:700; }
+
+/* ---------- Hộp xác nhận rời trang khi đang có đơn dở (thay cho hộp chuẩn của trình duyệt) ---------- */
+.pk-leave{ position:fixed;inset:0;z-index:2000;background:rgba(2,6,23,.6);display:none;align-items:center;justify-content:center; }
+.pk-leave-card{ background:#fff;border-radius:16px;padding:22px 24px;max-width:470px;width:92%;box-shadow:0 20px 60px rgba(0,0,0,.4); }
+.pk-leave-card .t{ font-weight:800;font-size:1.05rem;color:#b91c1c;display:flex;gap:8px;align-items:center;margin-bottom:8px; }
+.pk-leave-card .m{ color:#334155;font-size:.9rem;margin-bottom:16px;line-height:1.45; }
+.pk-leave-card .b{ display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap; }

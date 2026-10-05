@@ -52,11 +52,13 @@ public class CustomerController {
         }
     }
 
-    // Thêm mới khách hàng
+    // Thêm mới khách hàng. mergeByPhone=true (mặc định): SĐT đã có -> trả về khách cũ kèm cờ matchedExisting
+    // (dùng cho tạo khách nhanh ở Tạo đơn); false: SĐT đã có -> báo lỗi (form Thêm khách hàng đầy đủ).
     @PostMapping
-    public ResponseEntity<?> create(@RequestBody @Valid CustomerRequest req) {
+    public ResponseEntity<?> create(@RequestBody @Valid CustomerRequest req,
+                                    @RequestParam(defaultValue = "true") boolean mergeByPhone) {
         try {
-            return ResponseEntity.ok(customerService.createCustomer(req));
+            return ResponseEntity.ok(customerService.createCustomer(req, mergeByPhone));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
         }

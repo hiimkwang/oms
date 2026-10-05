@@ -110,6 +110,9 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 
     List<Order> findTop10ByCustomer_CodeOrderByCreatedAtDesc(String customerCode);
 
+    // Đếm đơn của 1 khách (dùng khi gộp khách trùng SĐT ở trạm đóng gói: chỉ xoá khách tạm không còn đơn)
+    long countByCustomer_Id(Long customerId);
+
     List<Order> findTop5ByOrderByCreatedAtDesc();
 
     @Query("SELECT COALESCE(o.salesChannelCode, 'Tại quầy'), COUNT(o) FROM Order o WHERE o.createdAt BETWEEN :start AND :end GROUP BY o.salesChannelCode")

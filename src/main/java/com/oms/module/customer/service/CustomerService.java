@@ -7,6 +7,7 @@ import com.oms.module.customer.entity.Customer;
 import com.oms.module.customer.entity.CustomerGroup;
 import com.oms.module.customer.repository.CustomerGroupRepository;
 import com.oms.module.customer.repository.CustomerRepository;
+import com.oms.utility.TextUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -15,6 +16,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Service
@@ -79,13 +81,46 @@ public class CustomerService {
         }
     }
 
+    /**
+     * Tìm khách theo SĐT / tài khoản sàn (bỏ qua khoảng trắng 2 đầu, hoa-thường).
+     * Nếu DB còn bản ghi trùng (dữ liệu cũ) thì lấy khách có id nhỏ nhất = khách gốc.
+     */
+    public Optional<Customer> findByPhone(String phone) {
+        String key = TextUtil.phoneKey(phone);
+        if (key == null) return Optional.empty();
+        List<Customer> list = customerRepository.findAllByPhoneKey(key);
+        return list.isEmpty() ? Optional.empty() : Optional.of(list.get(0));
+    }
+
+    /**
+     * Tạo khách nhanh (từ màn Tạo đơn hàng). SĐT không bắt buộc.
+     * Nếu SĐT đã có khách -> KHÔNG tạo bản ghi mới mà trả về khách đó (gắn cờ matchedExisting)
+     * và chỉ bổ sung các trường khách cũ còn trống. Nhờ vậy mọi đơn cùng SĐT dồn về 1 khách.
+     */
     @Transactional
     public Customer createCustomer(CustomerRequest req) {
-        // SĐT không bắt buộc. Chỉ kiểm tra trùng khi khách CÓ nhập SĐT
-        // (cho phép tạo khách chưa có SĐT, điền/khớp sau khi soát đơn).
-        if (req.getPhoneNumber() != null && !req.getPhoneNumber().isBlank()
-                && customerRepository.existsByPhone(req.getPhoneNumber())) {
-            throw new RuntimeException("Số điện thoại này đã tồn tại!");
+        return createCustomer(req, true);
+    }
+
+    /**
+     * @param mergeByPhone true  -> SĐT đã có thì trả về khách cũ (tạo khách nhanh ở Tạo đơn);
+     *                     false -> SĐT đã có thì báo lỗi (form Thêm khách hàng đầy đủ, tránh mất dữ liệu đã nhập).
+     */
+    @Transactional
+    public Customer createCustomer(CustomerRequest req, boolean mergeByPhone) {
+        String phone = TextUtil.normalizePhone(req.getPhoneNumber());
+        if (phone != null) {
+            Optional<Customer> existing = findByPhone(phone);
+            if (existing.isPresent()) {
+                Customer e = existing.get();
+                if (!mergeByPhone) {
+                    throw new RuntimeException("Số điện thoại này đã được dùng cho khách " + e.getFullName()
+                            + " (" + e.getCode() + ")!");
+                }
+                fillBlanks(e, req.getFullName(), phone, req.getShipAddressDetail());
+                e.setMatchedExisting(true);
+                return customerRepository.save(e);
+            }
         }
 
         Customer c = new Customer();
@@ -93,7 +128,52 @@ public class CustomerService {
                 ? req.getCustomerCode() : "KH" + System.currentTimeMillis());
 
         mapDtoToEntity(req, c);
+        c.setMatchedExisting(false);
         return customerRepository.save(c);
+    }
+
+    /**
+     * Dùng cho các luồng tạo đơn tự động (trạm đóng gói...): có SĐT thì tìm khách cũ,
+     * không có thì tạo khách mới. Luôn trả về đúng 1 khách để gắn vào đơn.
+     */
+    @Transactional
+    public Customer findOrCreateForOrder(String fullName, String phone, String address, String note) {
+        String p = TextUtil.normalizePhone(phone);
+        if (p != null) {
+            Optional<Customer> existing = findByPhone(p);
+            if (existing.isPresent()) {
+                Customer e = existing.get();
+                fillBlanks(e, fullName, p, address);
+                return customerRepository.save(e);
+            }
+        }
+        Customer c = new Customer();
+        c.setCode("KH" + System.currentTimeMillis());
+        String name = TextUtil.trimToNull(fullName);
+        c.setFullName(name != null ? name : "Khách lẻ");
+        c.setPhone(p);
+        c.setShipAddressDetail(TextUtil.normalizeAddress(address));
+        c.setCustomerGroup("Khách lẻ");
+        c.setNote(note);
+        return customerRepository.save(c);
+    }
+
+    /** Chỉ điền vào chỗ còn trống của khách cũ; không ghi đè thông tin đã có. */
+    public void fillBlanks(Customer e, String fullName, String phone, String address) {
+        String name = TextUtil.trimToNull(fullName);
+        if (name != null && (e.getFullName() == null || e.getFullName().isBlank()
+                || "Khách lẻ".equalsIgnoreCase(e.getFullName().trim()))) {
+            e.setFullName(name);
+        }
+        if (phone != null) {
+            // Chỉ dọn khoảng trắng thừa của SĐT cũ, KHÔNG đổi hoa-thường theo cách người dùng vừa gõ
+            if (e.getPhone() == null) e.setPhone(phone);
+            else if (!e.getPhone().equals(e.getPhone().trim())) e.setPhone(e.getPhone().trim());
+        }
+        String addr = TextUtil.normalizeAddress(address);
+        if (addr != null && (e.getShipAddressDetail() == null || e.getShipAddressDetail().isBlank())) {
+            e.setShipAddressDetail(addr);
+        }
     }
 
     @Transactional
@@ -101,11 +181,14 @@ public class CustomerService {
         Customer c = customerRepository.findByCode(code)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy khách hàng: " + code));
 
-        // Kiểm tra trùng SĐT nếu có đổi SĐT (null-safe để tránh NPE khi khách chưa có SĐT)
-        if (!java.util.Objects.equals(c.getPhone(), req.getPhoneNumber())
-                && req.getPhoneNumber() != null && !req.getPhoneNumber().isBlank()
-                && customerRepository.existsByPhone(req.getPhoneNumber())) {
-            throw new RuntimeException("Số điện thoại này đã được sử dụng!");
+        // Kiểm tra trùng SĐT với KHÁCH KHÁC (so khớp bỏ khoảng trắng / hoa-thường)
+        String newPhone = TextUtil.normalizePhone(req.getPhoneNumber());
+        if (newPhone != null) {
+            Optional<Customer> other = findByPhone(newPhone);
+            if (other.isPresent() && !other.get().getId().equals(c.getId())) {
+                throw new RuntimeException("Số điện thoại này đã được dùng cho khách " + other.get().getFullName()
+                        + " (" + other.get().getCode() + ")!");
+            }
         }
 
         mapDtoToEntity(req, c);
@@ -121,8 +204,8 @@ public class CustomerService {
     private void mapDtoToEntity(CustomerRequest req, Customer c) {
         c.setFirstName(req.getFirstName());
         c.setLastName(req.getLastName());
-        c.setFullName(req.getFullName());
-        c.setPhone(req.getPhoneNumber());
+        c.setFullName(TextUtil.trimToNull(req.getFullName()));
+        c.setPhone(TextUtil.normalizePhone(req.getPhoneNumber()));
         c.setEmail(req.getEmail());
         c.setDob(req.getDob());
         c.setGender(req.getGender());
@@ -133,12 +216,12 @@ public class CustomerService {
         c.setShipCompany(req.getShipCompany());
         c.setShipCity(req.getShipCity());
         c.setShipDistrict(req.getShipDistrict());
-        c.setShipAddressDetail(req.getShipAddressDetail());
+        c.setShipAddressDetail(TextUtil.normalizeAddress(req.getShipAddressDetail()));
 
         c.setHasInvoice(req.getHasInvoice() != null ? req.getHasInvoice() : false);
         c.setTaxCode(req.getTaxCode());
         c.setCompanyName(req.getCompanyName());
-        c.setCompanyAddress(req.getCompanyAddress());
+        c.setCompanyAddress(TextUtil.normalizeAddress(req.getCompanyAddress()));
     }
 
     @Transactional

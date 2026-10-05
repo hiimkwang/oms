@@ -14,7 +14,9 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -44,6 +46,12 @@ public class PackingApiController {
     public ResponseEntity<PackingOrderResponse> createDraft(@RequestBody PackingOrderRequest req) {
         Order order = packingService.createDraftFromPacking(req);
         return ResponseEntity.status(HttpStatus.CREATED).body(PackingOrderResponse.from(order));
+    }
+
+    /** Nạp lại đơn nháp để TIẾP TỤC đóng gói (sau khi lỡ bấm Back / tải lại trang). Không lộ giá vốn. */
+    @GetMapping("/orders/{orderCode}")
+    public ResponseEntity<PackingOrderResponse> getOrder(@PathVariable String orderCode) {
+        return ResponseEntity.ok(PackingOrderResponse.from(packingService.loadDraftOrder(orderCode)));
     }
 
     /** Thêm 1 sản phẩm quét được vào đơn. */
@@ -84,6 +92,29 @@ public class PackingApiController {
                                                             @RequestBody PackingVideoRequest req) {
         Order order = packingService.attachVideoPath(orderCode, req.getVideoPath());
         return ResponseEntity.ok(PackingOrderResponse.from(order));
+    }
+
+    /**
+     * Gõ tay tìm sản phẩm theo tên / SKU / barcode (khi SP chưa có barcode hoặc barcode lỗi).
+     * Trả về tối đa 15 dòng, KHÔNG lộ giá vốn.
+     */
+    @GetMapping("/search")
+    public ResponseEntity<List<Map<String, Object>>> search(@RequestParam(required = false) String keyword) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (ProductVariant v : packingService.searchVariants(keyword, 15)) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("sku", v.getSku());
+            m.put("productName", v.getProductName());
+            m.put("variantName", v.getVariantName());
+            m.put("name", v.getProductName()
+                    + (v.getVariantName() != null && !v.getVariantName().isBlank()
+                    && !"Mặc định".equalsIgnoreCase(v.getVariantName()) ? " - " + v.getVariantName() : ""));
+            m.put("price", v.getPrice() != null ? v.getPrice() : BigDecimal.ZERO);
+            m.put("stock", v.getStockQuantity() != null ? v.getStockQuantity() : 0);
+            m.put("imageUrl", v.getImageUrl());
+            out.add(m);
+        }
+        return ResponseEntity.ok(out);
     }
 
     /** Tra cứu nhanh thông tin sản phẩm theo SKU quét được (không lộ giá vốn). */

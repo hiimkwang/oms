@@ -231,7 +231,8 @@ public class ReportController {
         List<BigDecimal> revData = new ArrayList<>();
         List<Long> orderData = new ArrayList<>();
         List<BigDecimal> aovData = new ArrayList<>();
-        List<BigDecimal> profitData = new ArrayList<>(); // Mảng chứa lợi nhuận thực tế
+        List<BigDecimal> profitData = new ArrayList<>(); // Lợi nhuận RÒNG = DT − giá vốn + thu khác − chi phí vận hành
+        List<BigDecimal> grossProfitData = new ArrayList<>(); // Lợi nhuận GỘP = DT − giá vốn (cùng cơ sở với KPI)
 
         // Đếm số ngày theo LỊCH (không theo số giờ) để không bị thiếu/thừa bucket ngày cuối
         long daysBetween = java.time.temporal.ChronoUnit.DAYS.between(start.toLocalDate(), end.toLocalDate());
@@ -262,6 +263,7 @@ public class ReportController {
                 orderData.add(dCount);
                 aovData.add(dCount > 0 ? dRev.divide(BigDecimal.valueOf(dCount), 0, RoundingMode.HALF_UP) : BigDecimal.ZERO);
                 profitData.add(dRev.subtract(dCogs).add(dOther).subtract(dOpExp));
+                grossProfitData.add(dRev.subtract(dCogs));
             }
         }
         // NẾU LỌC DÀI HƠN -> VẼ THEO TỪNG THÁNG
@@ -293,6 +295,7 @@ public class ReportController {
                 orderData.add(mCount);
                 aovData.add(mCount > 0 ? mRev.divide(BigDecimal.valueOf(mCount), 0, RoundingMode.HALF_UP) : BigDecimal.ZERO);
                 profitData.add(mRev.subtract(mCogs).add(mOther).subtract(mOpExp));
+                grossProfitData.add(mRev.subtract(mCogs));
 
                 startMonth = startMonth.plusMonths(1);
             }
@@ -303,6 +306,7 @@ public class ReportController {
         model.addAttribute("orderData", orderData);
         model.addAttribute("aovData", aovData);
         model.addAttribute("profitData", profitData); // Đẩy profitData ra model
+        model.addAttribute("grossProfitData", grossProfitData);
     }
 
     private void loadTopProducts(Model model, LocalDateTime startTime, LocalDateTime endTime) {

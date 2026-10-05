@@ -496,6 +496,8 @@
 
                 const cusName = o.customer ? (o.customer.fullName || o.customer.lastName + ' ' + o.customer.firstName || 'Khách lẻ') : 'Khách lẻ';
                 const cusCode = o.customer ? (o.customer.code || o.customer.id || '') : '';
+                // SĐT (hoặc tài khoản sàn) đặt ngay dưới tên để đối soát nhanh với đơn trên sàn
+                const cusPhone = o.customer ? String(o.customer.phone || '').trim() : '';
                 const cusLink = cusCode ? `/ui/customers/${cusCode}` : 'javascript:void(0)';
                 const channelText = o.salesChannelCode || '---';
 
@@ -569,6 +571,7 @@
                         <td class="text-muted">${formattedDate}</td>
                         <td>
                             <a href="${cusLink}" class="text-decoration-none fw-medium text-dark hover-primary">${cusName}</a>
+                            ${cusPhone ? `<div class="text-muted" style="font-size: 11.5px; white-space: nowrap;"><i class="bi bi-telephone me-1"></i>${escAttr(cusPhone)}</div>` : ''}
                         </td>
                         <td style="min-width: 200px; font-size: 12.5px;">${productsHtml}</td>
                         <td class="text-muted fw-medium">${channelText}</td>

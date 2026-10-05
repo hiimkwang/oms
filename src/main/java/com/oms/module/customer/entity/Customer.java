@@ -50,4 +50,11 @@ public class Customer {
     private Integer orderCount;
     @Formula("(SELECT COALESCE(SUM(o.total_amount), 0) FROM orders o WHERE o.customer_id = id AND o.status = 'COMPLETED')")
     private BigDecimal totalSpent;
+
+    /**
+     * Cờ chỉ dùng cho phản hồi API: true khi "tạo mới" nhưng hệ thống tìm thấy khách có cùng SĐT
+     * và trả về khách đó thay vì tạo bản ghi trùng. Không lưu DB.
+     */
+    @Transient
+    private Boolean matchedExisting;
 }

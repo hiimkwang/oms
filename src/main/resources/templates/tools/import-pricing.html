@@ -83,6 +83,14 @@
             letter-spacing: 0.5px;
             border-bottom: 2px solid #e2e8f0;
         }
+
+        /* Khối hiển thị ảnh + TÊN ĐẦY ĐỦ sau khi chọn sản phẩm (ô input bị cắt chữ với tên dài) */
+        .prod-display { display: flex; align-items: center; gap: 8px; cursor: pointer; padding: 2px 4px; border-radius: 6px; }
+        .prod-display:hover { background: #f1f5f9; }
+        .prod-display .pd-img { width: 40px; height: 40px; object-fit: cover; flex: 0 0 40px; background: #f8fafc; }
+        .prod-display .pd-text { min-width: 0; flex: 1 1 auto; }
+        .prod-display .pd-name { font-size: 0.82rem; font-weight: 600; line-height: 1.25; white-space: normal; word-break: break-word; color: #0f172a; }
+        .prod-display .pd-sku { font-size: 0.72rem; }
     </style>
     <div id="printArea">
 
@@ -170,13 +178,13 @@
                         <thead>
                         <tr>
                             <th width="4%" class="text-muted">STT</th>
-                            <th width="20%" class="text-start">Tên SP / Biến thể</th>
+                            <th width="26%" class="text-start">Tên SP / Biến thể</th>
                             <th width="7%">SL</th>
                             <th width="8%">Giá ¥</th>
                             <th width="8%" class="bg-light text-primary">Tiền ¥</th>
-                            <th width="9%">Tiền (đ)</th>
-                            <th width="9%">Ship (đ)</th>
-                            <th width="9%">Khác (đ)</th>
+                            <th width="7%">Tiền (đ)</th>
+                            <th width="7%">Ship (đ)</th>
+                            <th width="7%">Khác (đ)</th>
                             <th width="11%" class="bg-warning bg-opacity-10 text-dark">Tổng Vốn (đ)</th>
                             <th width="11%" class="bg-success bg-opacity-10 text-success">Giá vốn/1 SP (đ)</th>
                             <th width="4%" class="no-print"></th>
@@ -246,6 +254,7 @@
                 document.querySelectorAll('.prod-search-dropdown').forEach(dropdown => {
                     if (!dropdown.parentElement.contains(e.target)) {
                         dropdown.style.display = 'none';
+                        showRowDisplay(dropdown.closest('tr'));   // bấm ra ngoài -> hiện ảnh + tên đầy đủ nếu đã có tên
                     }
                 });
             });
@@ -266,9 +275,13 @@
             <td class="text-muted fw-medium row-index">${rowCount}</td>
             <td class="px-2">
                 <div class="position-relative text-start">
-                    <div class="input-group input-group-sm calc-input-group shadow-sm">
+                    <div class="input-group input-group-sm calc-input-group shadow-sm prod-input-wrap">
                         <span class="input-group-text start-icon no-print"><i class="bi bi-search"></i></span>
-                        <input type="text" class="form-control input-name" placeholder="Tìm tên hoặc mã SP..." oninput="searchProductInput(this, ${rowCount}); calculateAll()" autocomplete="off">
+                        <input type="text" class="form-control input-name" placeholder="Tìm tên hoặc mã SP..." oninput="searchProductInput(this, ${rowCount}); calculateAll()" onblur="setTimeout(() => showRowDisplay(this.closest('tr')), 250)" autocomplete="off">
+                    </div>
+                    <div class="prod-display d-none" onclick="editRowName(this)" title="Bấm để đổi / sửa tên sản phẩm">
+                        <img class="pd-img rounded border" src="" alt="">
+                        <div class="pd-text"><div class="pd-name"></div><div class="pd-sku text-secondary"></div></div>
                     </div>
                     <div id="dropdown_${rowCount}" class="dropdown-menu w-100 shadow-lg p-0 prod-search-dropdown border-0" style="display: none; position: absolute; top: 100%; left: 0; z-index: 1050; border-radius: 8px;"></div>
                 </div>
@@ -293,6 +306,7 @@
             nameInput.value = initName;
             nameInput.dataset.sku = initSku;
             nameInput.dataset.imageUrl = initImageUrl;
+            if (initName) showRowDisplay(tr);   // khôi phục từ nháp -> hiện ảnh + tên đầy đủ luôn
 
             tr.querySelector(".input-qty").value = strQty;
             tr.querySelector(".input-price-cyn").value = strPrice;
@@ -300,6 +314,30 @@
             if (!skipCalc) {
                 calculateAll();
             }
+        };
+
+        // Sau khi chọn/nhập xong: ẩn ô input, hiện ảnh + tên đầy đủ (xuống dòng) + SKU. Bấm vào để sửa lại.
+        window.showRowDisplay = function (tr) {
+            if (!tr) return;
+            const input = tr.querySelector('.input-name'), disp = tr.querySelector('.prod-display'), wrap = tr.querySelector('.prod-input-wrap');
+            if (!input || !disp || !wrap) return;
+            const dropdown = tr.querySelector('.prod-search-dropdown');
+            if (dropdown && dropdown.style.display === 'block') return;   // đang chọn trong gợi ý -> chưa đổi
+            const name = input.value.trim();
+            if (!name) { disp.classList.add('d-none'); wrap.classList.remove('d-none'); return; }
+            disp.querySelector('.pd-name').textContent = name;
+            disp.querySelector('.pd-sku').textContent = input.dataset.sku || '';
+            disp.querySelector('.pd-img').src = input.dataset.imageUrl || 'https://placehold.co/40x40?text=SP';
+            disp.classList.remove('d-none');
+            wrap.classList.add('d-none');
+        };
+        window.editRowName = function (el) {
+            const tr = el.closest('tr');
+            tr.querySelector('.prod-display').classList.add('d-none');
+            tr.querySelector('.prod-input-wrap').classList.remove('d-none');
+            const input = tr.querySelector('.input-name');
+            input.focus();
+            input.select();
         };
 
         window.removeRow = function (id) {
@@ -372,6 +410,7 @@
                 inputElem.dataset.sku = sku;
                 inputElem.dataset.imageUrl = imgSrc;
                 dropdown.style.display = 'none';
+                showRowDisplay(inputElem.closest('tr'));
                 inputElem.closest('tr').querySelector('.input-qty').focus();
                 calculateAll();
             };

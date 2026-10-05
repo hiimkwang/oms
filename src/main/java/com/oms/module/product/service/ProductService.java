@@ -321,6 +321,18 @@ public class ProductService {
         return productVariantRepository.searchAndFilterVariants(keyword, null, null, null, null, null);
     }
 
+    /** Tra biến thể theo danh sách SKU (dùng cho trang chi tiết nhập kho: hiện giá bán / giá vốn hiện tại). */
+    @Transactional(readOnly = true)
+    public java.util.Map<String, ProductVariant> findVariantsBySkus(java.util.Collection<String> skus) {
+        java.util.Map<String, ProductVariant> map = new java.util.HashMap<>();
+        if (skus == null) return map;
+        for (String sku : skus) {
+            if (sku == null || sku.isBlank()) continue;
+            productVariantRepository.findBySku(sku).ifPresent(v -> map.put(sku, v));
+        }
+        return map;
+    }
+
     @Transactional
     public void syncProductTotalStock(Long productId) {
         Product product = productRepository.findById(productId).orElse(null);

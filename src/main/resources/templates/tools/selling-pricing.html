@@ -223,9 +223,17 @@
                     </div>
                     <div class="card border-0 shadow-sm rounded-4">
                         <div class="card-header bg-white py-3 border-bottom d-flex justify-content-between align-items-center">
-                            <h6 class="m-0 fw-bold text-dark">2. Cấu hình Phí Shopee</h6>
-                            <span class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 rounded-pill px-3"
-                                  id="pricingTotalFeeDisplay">0%</span>
+                            <div>
+                                <h6 class="m-0 fw-bold text-dark">2. Cấu hình Phí Shopee</h6>
+                                <small class="fee-save-status text-muted d-block" style="font-size: 0.72rem;"></small>
+                            </div>
+                            <div class="d-flex align-items-center gap-2">
+                                <button type="button" class="btn btn-link btn-sm text-muted p-0 text-decoration-none" style="font-size: 0.75rem;"
+                                        onclick="resetFeeConfig('pricing')" title="Khôi phục bảng phí về mặc định">
+                                    <i class="bi bi-arrow-counterclockwise"></i> Mặc định</button>
+                                <span class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 rounded-pill px-3"
+                                      id="pricingTotalFeeDisplay">0%</span>
+                            </div>
                         </div>
                         <div class="card-body p-3 bg-light rounded-bottom-4 fee-list-container"
                              id="pricingFeeContainer"></div>
@@ -381,9 +389,17 @@
 
                     <div class="card border-0 shadow-sm rounded-4">
                         <div class="card-header bg-white py-3 border-bottom d-flex justify-content-between align-items-center">
-                            <h6 class="m-0 fw-bold text-danger">2. Bảng Phí Vận Hành (P&L)</h6>
-                            <span class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 rounded-pill px-3"
-                                  id="profitTotalFeeDisplay">0%</span>
+                            <div>
+                                <h6 class="m-0 fw-bold text-danger">2. Bảng Phí Vận Hành (P&L)</h6>
+                                <small class="fee-save-status text-muted d-block" style="font-size: 0.72rem;"></small>
+                            </div>
+                            <div class="d-flex align-items-center gap-2">
+                                <button type="button" class="btn btn-link btn-sm text-muted p-0 text-decoration-none" style="font-size: 0.75rem;"
+                                        onclick="resetFeeConfig('profit')" title="Khôi phục bảng phí về mặc định">
+                                    <i class="bi bi-arrow-counterclockwise"></i> Mặc định</button>
+                                <span class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 rounded-pill px-3"
+                                      id="profitTotalFeeDisplay">0%</span>
+                            </div>
                         </div>
                         <div class="card-body p-3 bg-light rounded-bottom-4 fee-list-container"
                              id="profitFeeContainer"></div>
@@ -499,6 +515,23 @@
             formatAndCalcPricing();
             formatAndCalcProfit();
 
+            // Nạp cấu hình phí đã lưu (DB, dự phòng localStorage) rồi TỰ LƯU mỗi khi người dùng chỉnh
+            loadFeeConfig();
+            ['pricingFeeContainer', 'profitFeeContainer'].forEach(id => {
+                const c = document.getElementById(id);
+                if (c) {
+                    c.addEventListener('input', scheduleFeeSave);
+                    c.addEventListener('change', scheduleFeeSave);
+                }
+            });
+            PERSIST_INPUTS.forEach(id => {
+                const el = document.getElementById(id);
+                if (el) {
+                    el.addEventListener('input', scheduleFeeSave);
+                    el.addEventListener('change', scheduleFeeSave);
+                }
+            });
+
             document.addEventListener('click', function (e) {
                 const dropdown = document.getElementById('globalSearchDropdown');
                 if (dropdown && !dropdown.contains(e.target) && !e.target.closest('.modern-input')) {
@@ -506,6 +539,108 @@
                 }
             });
         });
+
+        // ==========================================
+        // LƯU / NẠP CẤU HÌNH PHÍ
+        // Phí sàn đổi liên tục -> mỗi lần sửa là tự lưu lên DB (khoá SELLING_PRICING_FEES, dùng chung cả shop),
+        // đồng thời lưu tạm localStorage để mất mạng vẫn còn. Lần sau mở trang sẽ nạp lại, không phải nhập lại.
+        // ==========================================
+        const FEE_CFG_KEY = 'SELLING_PRICING_FEES';
+        const FEE_CFG_LS = 'oms.sellingPricing.fees';
+        const PERSIST_INPUTS = ['profitExchangeRate'];   // các ô ngoài bảng phí cũng cần nhớ
+        let feeSaveTimer = null;
+        let feeCfgLoading = false;
+
+        function collectFeeConfig() {
+            const grab = (arr) => {
+                const o = {};
+                arr.forEach(f => {
+                    if (!f.id) return;
+                    const chk = document.getElementById('check_' + f.id), val = document.getElementById('val_' + f.id);
+                    if (chk && val) o[f.id] = {active: chk.checked, value: val.value};
+                });
+                return o;
+            };
+            const inputs = {};
+            PERSIST_INPUTS.forEach(id => { const el = document.getElementById(id); if (el) inputs[id] = el.value; });
+            return {v: 1, pricing: grab(pricingFees), profit: grab(profitFees), inputs, savedAt: new Date().toISOString()};
+        }
+
+        function applyFeeConfig(cfg) {
+            if (!cfg) return;
+            const put = (map) => Object.keys(map || {}).forEach(id => {
+                const chk = document.getElementById('check_' + id), val = document.getElementById('val_' + id);
+                if (!chk || !val || !map[id]) return;
+                chk.checked = !!map[id].active;
+                if (map[id].value !== undefined && map[id].value !== null) val.value = map[id].value;
+            });
+            put(cfg.pricing);
+            put(cfg.profit);
+            Object.keys(cfg.inputs || {}).forEach(id => {
+                const el = document.getElementById(id);
+                if (el && cfg.inputs[id]) el.value = cfg.inputs[id];
+            });
+        }
+
+        async function loadFeeConfig() {
+            feeCfgLoading = true;
+            let cfg = null, from = '';
+            try {
+                const r = await fetch('/api/v1/tools/config/' + FEE_CFG_KEY);
+                if (r.status === 200) { cfg = await r.json(); from = 'DB'; }
+            } catch (e) {}
+            if (!cfg) {
+                try { cfg = JSON.parse(localStorage.getItem(FEE_CFG_LS) || 'null'); if (cfg) from = 'trình duyệt'; } catch (e) {}
+            }
+            applyFeeConfig(cfg);
+            feeCfgLoading = false;
+            formatAndCalcPricing();
+            formatAndCalcProfit();
+            if (cfg) {
+                const t = cfg.savedAt ? new Date(cfg.savedAt).toLocaleString('vi-VN') : '';
+                setFeeSaveStatus('Đã nạp cấu hình đã lưu (' + from + (t ? ' • ' + t : '') + ')');
+            }
+        }
+
+        function scheduleFeeSave() {
+            if (feeCfgLoading) return;
+            clearTimeout(feeSaveTimer);
+            setFeeSaveStatus('Đang lưu…');
+            feeSaveTimer = setTimeout(saveFeeConfig, 700);
+        }
+
+        async function saveFeeConfig() {
+            const cfg = collectFeeConfig();
+            try { localStorage.setItem(FEE_CFG_LS, JSON.stringify(cfg)); } catch (e) {}
+            try {
+                const r = await fetch('/api/v1/tools/config/' + FEE_CFG_KEY, {
+                    method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(cfg)
+                });
+                setFeeSaveStatus(r.ok ? 'Đã lưu cấu hình ' + new Date().toLocaleTimeString('vi-VN')
+                    : 'Lưu lên máy chủ thất bại (đã lưu tạm trên trình duyệt)');
+            } catch (e) {
+                setFeeSaveStatus('Mất kết nối - đã lưu tạm trên trình duyệt');
+            }
+        }
+
+        function setFeeSaveStatus(msg) {
+            document.querySelectorAll('.fee-save-status').forEach(el => el.textContent = msg || '');
+        }
+
+        function resetFeeConfig(which) {
+            if (!confirm('Khôi phục bảng phí này về giá trị mặc định?')) return;
+            const arr = which === 'profit' ? profitFees : pricingFees;
+            arr.forEach(f => {
+                if (!f.id) return;
+                const chk = document.getElementById('check_' + f.id), val = document.getElementById('val_' + f.id);
+                if (!chk || !val) return;
+                chk.checked = !!f.active;
+                val.value = f.type === 'PERCENT' ? f.defaultValue : f.defaultValue.toLocaleString('en-US');
+            });
+            formatAndCalcPricing();
+            formatAndCalcProfit();
+            scheduleFeeSave();
+        }
 
         // ==========================================
         // RENDER UI CHUẨN (Đã xóa class border của Bootstrap)

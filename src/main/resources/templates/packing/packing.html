@@ -30,6 +30,8 @@
                 <div class="pk-video" id="pkVideo">
                     <span class="pk-badge" id="overlayBadge"><span class="d"></span><span id="overlayStatus">Chưa bật camera</span></span>
                     <span class="pk-rec"><span class="d"></span>REC</span>
+                    <!-- Cảnh báo nhắc quét mã / serial: hiện đè lên khung hình khi đơn đang mở mà chưa quét đủ -->
+                    <div class="pk-warn" id="scanWarn" style="display:none"><i class="bi bi-exclamation-triangle-fill"></i><span id="scanWarnText"></span></div>
                     <canvas id="panoCanvas"></canvas>
                     <div class="pk-qr" id="qrFloat" style="display:none"><canvas id="qrCanvas"></canvas></div>
                 </div>
@@ -120,9 +122,11 @@
                             <input class="form-check-input" type="checkbox" id="requireSerial" checked></span>Có serial</label>
                     </div>
                     <div class="bd">
-                        <label class="pk-lbl">Quét mã sản phẩm (SKU)</label>
+                        <label class="pk-lbl">Quét mã sản phẩm (SKU) <span class="text-muted fw-normal" style="text-transform:none">— hoặc gõ tên/SKU để tìm</span></label>
                         <div class="pk-field mb-2"><i class="bi bi-upc-scan"></i>
-                            <input type="text" id="skuInput" class="pk-scan" placeholder="Quét barcode sản phẩm…" disabled autocomplete="off"></div>
+                            <input type="text" id="skuInput" class="pk-scan" placeholder="Quét barcode, hoặc gõ tên / SKU rồi chọn…" disabled autocomplete="off">
+                            <!-- Gợi ý sản phẩm khi gõ tay (SP chưa có barcode / barcode lỗi) -->
+                            <div id="skuDropdown" class="pk-dropdown" style="display:none"></div></div>
                         <div id="pendingBox" class="pk-pending mb-2" style="display:none"></div>
                         <label class="pk-lbl">Quét serial / IMEI</label>
                         <div class="pk-field"><i class="bi bi-123"></i>

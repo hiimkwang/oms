@@ -301,7 +301,8 @@
                 companyAddress: document.getElementById('companyAddress').value.trim()
             };
 
-            const url = isEditMode ? `/api/v1/customers/${editCustomerCode}` : '/api/v1/customers';
+            // Form đầy đủ: SĐT trùng thì báo lỗi (không tự gộp vào khách cũ như ở tạo khách nhanh)
+            const url = isEditMode ? `/api/v1/customers/${editCustomerCode}` : '/api/v1/customers?mergeByPhone=false';
             const method = isEditMode ? 'PUT' : 'POST';
 
             try {

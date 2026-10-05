@@ -327,19 +327,20 @@
             <div class="card mb-3">
                 <div class="card-body p-4">
                     <div class="card-title-custom mb-4">Giao hàng</div>
+                    <!-- Thứ tự: Vận chuyển qua sàn (mặc định) / Tự giao-Thuê ship / Khách lấy tại quầy -->
                     <div class="shipping-tabs">
-                        <div class="shipping-tab active" data-tab="MANUAL" onclick="switchShippingTab('MANUAL', this)">
-                            Tự giao / Thuê Ship
+                        <div class="shipping-tab active" data-tab="PLATFORM" onclick="switchShippingTab('PLATFORM', this)">
+                            Vận chuyển qua sàn
                         </div>
-                        <div class="shipping-tab" data-tab="PLATFORM" onclick="switchShippingTab('PLATFORM', this)">Vận
-                            chuyển qua sàn
+                        <div class="shipping-tab" data-tab="MANUAL" onclick="switchShippingTab('MANUAL', this)">
+                            Tự giao / Thuê Ship
                         </div>
                         <div class="shipping-tab" data-tab="LATER" onclick="switchShippingTab('LATER', this)">Khách lấy
                             tại quầy
                         </div>
                     </div>
 
-                    <div id="shippingContent-MANUAL" class="row g-3 shipping-block mt-2">
+                    <div id="shippingContent-MANUAL" class="row g-3 shipping-block mt-2 d-none">
                         <div class="col-md-6">
                             <label class="form-label-custom text-muted small">Kho xuất hàng (Lấy hàng)</label>
                             <select id="shipFromBranch" class="form-select form-select-custom">
@@ -396,7 +397,7 @@
                         </div>
                     </div>
 
-                    <div id="shippingContent-PLATFORM" class="shipping-block d-none mt-3">
+                    <div id="shippingContent-PLATFORM" class="shipping-block mt-3">
                         <div class="alert alert-info small mb-3"><i class="bi bi-info-circle me-1"></i> Đối với đơn qua
                             Sàn TMĐT, việc giao vận do sàn đảm nhận. Bạn cần lưu Mã đơn hàng và Mã vận đơn để đối soát
                             doanh thu.
@@ -442,7 +443,14 @@
 
             <div class="card mb-3">
                 <div class="card-body p-3 position-relative">
-                    <label class="card-title-custom">Khách hàng</label>
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <label class="card-title-custom mb-0">Khách hàng</label>
+                        <a href="javascript:void(0)" class="text-link fw-semibold" style="font-size: 12.5px;"
+                           title="Thêm mới khách hàng nhanh"
+                           onclick="prepareAddCustomer()" data-bs-toggle="modal" data-bs-target="#addCustomerModal">
+                            <i class="bi bi-plus-circle me-1"></i>Thêm mới
+                        </a>
+                    </div>
                     <div id="customerSearchWrapper">
                         <div class="search-wrapper">
                             <span class="ps-2 text-muted"><i class="bi bi-search"></i></span>
@@ -704,8 +712,33 @@
         let subTotalAmount = 0;
         let finalAmountToPay = 0;
         let invoiceData = null;
-        let shippingType = 'MANUAL';
+        let shippingType = 'PLATFORM';
         let currentSearchedCustomers = [];
+
+        // Địa chỉ dán từ PDF/Excel hay bị xuống dòng giữa chừng -> gộp về 1 dòng, cách nhau bằng khoảng trắng.
+        // VD "Xóm 34,\nNghi Kim,\nTP Vinh." -> "Xóm 34, Nghi Kim, TP Vinh." (backend cũng chuẩn hoá lại lần nữa)
+        window.normalizeAddressText = function (s) {
+            if (!s) return '';
+            return String(s)
+                .replace(/[\r\n\t]+/g, ' ')
+                .replace(/\s{2,}/g, ' ')
+                .replace(/\s+,/g, ',')
+                .replace(/,(\s*,)+/g, ',')
+                .replace(/,\s*/g, ', ')
+                .trim()
+                .replace(/^,\s*/, '');
+        };
+        function bindAddressNormalize(id) {
+            const el = document.getElementById(id);
+            if (!el) return;
+            const fix = () => {
+                const v = normalizeAddressText(el.value);
+                if (v !== el.value) el.value = v;
+            };
+            el.addEventListener('paste', () => setTimeout(fix, 0));
+            el.addEventListener('change', fix);
+            el.addEventListener('blur', fix);
+        }
 
         window.formatNumberInput = function (input) {
             let value = input.value.replace(/[^0-9]/g, '');
@@ -756,6 +789,7 @@
         }
 
         document.addEventListener('DOMContentLoaded', function () {
+            ['displayShippingAddress', 'newCusFullAddress', 'invCompanyAddress'].forEach(bindAddressNormalize);
             const now = new Date();
             now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
             document.getElementById('orderDate').value = now.toISOString().slice(0, 16);
@@ -1037,12 +1071,16 @@
                 if (item.showWarranty) {
                     warrantyHtml = `
                         <div class="sn-warranty-box">
-                            <div class="d-flex align-items-end gap-2">
-                                <div style="flex: 1 1 auto; min-width: 0;">
+                            <!-- 2 ô cùng 1 hàng, cùng chiều cao; ô bảo hành chỉ nhập 2 chữ số nên ngắn (col-3) -->
+                            <div class="row g-2 align-items-end">
+                                <div class="col-9">
                                     <div class="sn-label"><i class="bi bi-upc-scan me-1"></i>Số Serial / IMEI</div>
-                                    <input type="text" class="form-control form-control-sm js-scan" placeholder="Nhập số serial..." value="${item.serialNumber || ''}" onchange="cart[${index}].serialNumber=this.value.trim()">
+                                    <div class="input-group input-group-sm">
+                                        <input type="text" class="form-control js-scan" placeholder="Nhập số serial..." value="${item.serialNumber || ''}" onchange="cart[${index}].serialNumber=this.value.trim()">
+                                        <span class="input-group-text px-2"><i class="bi bi-upc"></i></span>
+                                    </div>
                                 </div>
-                                <div style="flex: 0 0 110px;">
+                                <div class="col-3">
                                     <div class="sn-label"><i class="bi bi-shield-check me-1"></i>Bảo hành</div>
                                     <div class="input-group input-group-sm">
                                         <input type="text" class="form-control text-center px-1" placeholder="0" value="${new Intl.NumberFormat('en-US').format(item.warrantyMonths || 0)}" oninput="formatNumberInput(this)" onchange="cart[${index}].warrantyMonths=parseNumber(this.value)">
@@ -1233,9 +1271,9 @@
                 phoneNumber: document.getElementById('newCusPhone').value,
                 gender: document.getElementById('newCusGender').value,
                 dob: document.getElementById('newCusDob').value,
-                shipAddressDetail: document.getElementById('newCusFullAddress').value
+                shipAddressDetail: normalizeAddressText(document.getElementById('newCusFullAddress').value)
             };
-            payload.fullName = (payload.lastName ? payload.lastName + ' ' : '') + payload.firstName;
+            payload.fullName = ((payload.lastName ? payload.lastName + ' ' : '') + payload.firstName).trim();
 
             if (!payload.firstName) return Toast.fire({
                 icon: 'error',
@@ -1262,7 +1300,12 @@
                     document.getElementById('custModalTitle').innerText = 'Thêm mới khách hàng nhanh';
                     currentSearchedCustomers = [cus];
                     selectCustomerByIndex(0);
-                    Toast.fire({icon: 'success', title: editing ? 'Đã cập nhật khách hàng!' : 'Đã thêm khách hàng!'});
+                    if (!editing && cus.matchedExisting) {
+                        // SĐT đã có khách -> hệ thống dùng lại khách cũ, không tạo bản ghi trùng
+                        Toast.fire({icon: 'info', title: 'SĐT đã có khách "' + (cus.fullName || '') + '" - đã chọn khách này cho đơn.'});
+                    } else {
+                        Toast.fire({icon: 'success', title: editing ? 'Đã cập nhật khách hàng!' : 'Đã thêm khách hàng!'});
+                    }
                 } else {
                     const j = await res.json().catch(() => ({}));
                     Toast.fire({icon: 'error', title: j.message || 'Lưu khách hàng thất bại!'});
@@ -1295,7 +1338,7 @@
                 shipFromBranchId: rawShipFromId ? parseInt(rawShipFromId) : null,
                 shippingPartner: document.getElementById('shipPartner').value || null,
                 trackingCode: shippingType === 'PLATFORM' ? document.getElementById('platformTrackingCode').value : document.getElementById('trackingCode').value,
-                shippingAddress: document.getElementById('displayShippingAddress').value,
+                shippingAddress: normalizeAddressText(document.getElementById('displayShippingAddress').value),
                 createdAt: document.getElementById('orderDate').value || null,
                 expectedDeliveryDate: document.getElementById('expectedDeliveryDate').value || null,
 

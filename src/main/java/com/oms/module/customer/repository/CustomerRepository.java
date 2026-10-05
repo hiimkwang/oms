@@ -18,6 +18,11 @@ public interface CustomerRepository extends JpaRepository<Customer, Long> {
 
     Optional<Customer> findByCode(String code);
 
+    // Tìm khách theo SĐT / tài khoản sàn: bỏ qua khoảng trắng 2 đầu và hoa-thường
+    // (dữ liệu cũ có " demon00286", "Hieu_22"...). Trả theo id tăng dần -> phần tử đầu là khách gốc.
+    @Query("SELECT c FROM Customer c WHERE c.phone IS NOT NULL AND LOWER(TRIM(c.phone)) = :key ORDER BY c.id ASC")
+    List<Customer> findAllByPhoneKey(@Param("key") String key);
+
     // Lọc theo keyword (mã, tên, SĐT)
     @Query("SELECT c FROM Customer c WHERE :keyword IS NULL OR :keyword = '' " +
             "OR LOWER(c.code) LIKE LOWER(CONCAT('%', :keyword, '%')) " +
