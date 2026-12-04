@@ -414,6 +414,7 @@
             const customers = pageCustomers;
 
             {
+                const escH = (s) => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
                 let html = '';
                 customers.forEach(c => {
                     const fullName = c.fullName || 'Chưa có tên';
@@ -438,9 +439,9 @@
                             </td>
                             <td>
                                 <div class="d-flex align-items-center gap-3">
-                                    <div class="avatar-circle">${initials}</div>
+                                    <div class="avatar-circle">${escH(initials)}</div>
                                     <div class="lh-sm">
-                                        <a href="/ui/customers/${customerCode}" class="text-decoration-none fw-bold text-primary">${fullName}</a>
+                                        <a href="/ui/customers/${customerCode}" class="text-decoration-none fw-bold text-primary">${escH(fullName)}</a>
                                         <div class="mt-1">
                                             <span class="badge-group text-white" style="background-color: ${badgeColor};">${groupName}</span>
                                             <small class="text-muted ms-2">${customerCode}</small>
@@ -448,8 +449,8 @@
                                     </div>
                                 </div>
                             </td>
-                            <td>${c.email || '---'}</td>
-                            <td>${c.phoneNumber || '---'}</td>
+                            <td>${escH(c.email || '---')}</td>
+                            <td>${escH(c.phoneNumber || '---')}</td>
                             <td class="text-center fw-medium">${c.orderCount || 0}</td>
                             <td class="text-end pe-4 fw-bold">${totalSpent}</td>
                         </tr>

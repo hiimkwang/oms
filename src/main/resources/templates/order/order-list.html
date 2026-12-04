@@ -570,7 +570,7 @@
                         </td>
                         <td class="text-muted">${formattedDate}</td>
                         <td>
-                            <a href="${cusLink}" class="text-decoration-none fw-medium text-dark hover-primary">${cusName}</a>
+                            <a href="${cusLink}" class="text-decoration-none fw-medium text-dark hover-primary">${escAttr(cusName)}</a>
                             ${cusPhone ? `<div class="text-muted" style="font-size: 11.5px; white-space: nowrap;"><i class="bi bi-telephone me-1"></i>${escAttr(cusPhone)}</div>` : ''}
                         </td>
                         <td style="min-width: 200px; font-size: 12.5px;">${productsHtml}</td>

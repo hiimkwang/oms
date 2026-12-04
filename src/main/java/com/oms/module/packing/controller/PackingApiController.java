@@ -25,6 +25,7 @@ import java.util.Map;
 public class PackingApiController {
 
     private final PackingService packingService;
+    private final com.oms.module.website.config.WooProperties wooProperties;
 
     /** Kiểm tra vận đơn đã có đơn chưa (để cảnh báo trùng, không tự tạo lại). */
     @GetMapping("/orders/by-tracking/{trackingCode}")
@@ -48,10 +49,50 @@ public class PackingApiController {
         return ResponseEntity.status(HttpStatus.CREATED).body(PackingOrderResponse.from(order));
     }
 
-    /** Nạp lại đơn nháp để TIẾP TỤC đóng gói (sau khi lỡ bấm Back / tải lại trang). Không lộ giá vốn. */
+    /**
+     * Nạp đơn để đóng gói: đơn Nháp (tiếp tục sau khi lỡ bấm Back) hoặc đơn đã xác nhận (đơn website...)
+     * -> editable=false, trạm chỉ soát + quay video. Không lộ giá vốn.
+     */
     @GetMapping("/orders/{orderCode}")
     public ResponseEntity<PackingOrderResponse> getOrder(@PathVariable String orderCode) {
-        return ResponseEntity.ok(PackingOrderResponse.from(packingService.loadDraftOrder(orderCode)));
+        return ResponseEntity.ok(PackingOrderResponse.from(packingService.loadOrderForPacking(orderCode)));
+    }
+
+    /** Soát sản phẩm quét được trên đơn đã xác nhận (kèm serial nếu có). */
+    @PostMapping("/orders/{orderCode}/verify")
+    public ResponseEntity<PackingOrderResponse> verify(@PathVariable String orderCode, @RequestBody PackingItemRequest req) {
+        return ResponseEntity.ok(PackingOrderResponse.from(
+                packingService.verifyScan(orderCode, req.getSku(), req.getSerialNumber())));
+    }
+
+    /** Gắn mã vận đơn vào đơn đã xác nhận (đơn website chưa có vận đơn). */
+    @PutMapping("/orders/{orderCode}/tracking")
+    public ResponseEntity<PackingOrderResponse> tracking(@PathVariable String orderCode, @RequestBody Map<String, String> body) {
+        return ResponseEntity.ok(PackingOrderResponse.from(
+                packingService.attachTracking(orderCode, body.get("trackingCode"))));
+    }
+
+    /** Đơn website (hoặc kênh khác) đang chờ đóng gói: chưa có video, chưa giao/huỷ. */
+    @GetMapping("/awaiting")
+    public ResponseEntity<List<Map<String, Object>>> awaiting(@RequestParam(required = false) String channel) {
+        String ch = channel != null && !channel.isBlank() ? channel.trim() : wooProperties.getChannelCode();
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Order o : packingService.awaitingPacking(ch)) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("orderCode", o.getOrderCode());
+            m.put("referenceCode", o.getReferenceCode());
+            m.put("status", o.getStatus());
+            m.put("customerName", o.getCustomer() != null ? o.getCustomer().getFullName() : null);
+            m.put("totalAmount", o.getTotalAmount());
+            m.put("codAmount", o.getCodAmount());
+            m.put("paymentStatus", o.getPaymentStatus());
+            m.put("createdAt", o.getCreatedAt());
+            m.put("trackingCode", o.getTrackingCode());
+            m.put("items", o.getDetails().stream()
+                    .map(d -> d.getProductName() + " x" + d.getQuantity()).toList());
+            out.add(m);
+        }
+        return ResponseEntity.ok(out);
     }
 
     /** Thêm 1 sản phẩm quét được vào đơn. */

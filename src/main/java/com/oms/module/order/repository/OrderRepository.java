@@ -79,6 +79,14 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     // Tìm đơn gần nhất theo mã vận đơn (chống tạo trùng đơn khi quét lại cùng vận đơn ở trạm đóng gói)
     Optional<Order> findFirstByTrackingCodeOrderByCreatedAtDesc(String trackingCode);
 
+    // Tìm đơn theo mã tham chiếu (đơn website "WEB-123", mã đơn sàn...)
+    Optional<Order> findFirstByReferenceCodeOrderByCreatedAtDesc(String referenceCode);
+
+    // Đơn của 1 kênh đang chờ đóng gói (chưa có video, chưa giao/hoàn thành/huỷ) - cho trạm đóng gói
+    @Query("SELECT o FROM Order o WHERE o.salesChannelCode = :channel AND o.packingVideoPath IS NULL " +
+            "AND o.status IN ('DRAFT', 'CONFIRMED', 'PROCESSING') ORDER BY o.createdAt ASC")
+    List<Order> findAwaitingPacking(@Param("channel") String channel);
+
     @Query("SELECT o FROM Order o WHERE LOWER(o.orderCode) LIKE LOWER(CONCAT('%', :keyword, '%')) ORDER BY o.createdAt DESC")
     List<Order> searchByKeyword(@Param("keyword") String keyword);
 

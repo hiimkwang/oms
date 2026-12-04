@@ -108,7 +108,7 @@ public class PackingService {
     /** Thêm 1 sản phẩm (theo SKU quét được) vào đơn nháp. Trùng SKU + chưa có serial -> cộng dồn số lượng. */
     @Transactional
     public Order addItemBySku(String orderCode, PackingItemRequest req) {
-        Order order = getDraftOrder(orderCode);
+        Order order = getEditableOrder(orderCode);
         String scanned = req.getSku() != null ? req.getSku().trim() : "";
         if (scanned.isEmpty()) {
             throw new RuntimeException("Thiếu mã sản phẩm!");
@@ -164,7 +164,7 @@ public class PackingService {
     /** Cập nhật đơn giá / số lượng của 1 dòng sản phẩm (nhập tay tại trạm đóng gói). */
     @Transactional
     public Order updateItem(String orderCode, Long itemId, BigDecimal unitPrice, Integer quantity) {
-        Order order = getDraftOrder(orderCode);
+        Order order = getEditableOrder(orderCode);
         OrderDetail d = order.getDetails().stream().filter(x -> itemId.equals(x.getId())).findFirst()
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy dòng sản phẩm!"));
         if (unitPrice != null) {
@@ -180,14 +180,14 @@ public class PackingService {
     /** Xoá 1 dòng sản phẩm khỏi đơn (quét nhầm). */
     @Transactional
     public Order removeItem(String orderCode, Long itemId) {
-        Order order = getDraftOrder(orderCode);
+        Order order = getEditableOrder(orderCode);
         order.getDetails().removeIf(x -> itemId.equals(x.getId()));
         recalcTotal(order);
         return orderRepository.save(order);
     }
 
-    /** Suy ra số tháng bảo hành từ chuỗi warrantyPeriod của sản phẩm (VD "12 tháng", "1 năm"). */
-    private Integer parseWarrantyMonths(Product p) {
+    /** Suy ra số tháng bảo hành từ chuỗi warrantyPeriod của sản phẩm (VD "12 tháng", "1 năm"). Dùng chung cho đơn website. */
+    public static Integer parseWarrantyMonths(Product p) {
         if (p == null || p.getWarrantyPeriod() == null) return null;
         String w = p.getWarrantyPeriod().toLowerCase();
         java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d+)").matcher(w);
@@ -200,7 +200,7 @@ public class PackingService {
     /** Cập nhật thông tin người nhận (tên/SĐT/địa chỉ) sau khi OCR hoặc sửa tay. */
     @Transactional
     public Order updateRecipient(String orderCode, PackingRecipientRequest req) {
-        Order order = getDraftOrder(orderCode);
+        Order order = getEditableOrder(orderCode);
         String rName = emptyToNull(req.getRecipientName());
         String rPhone = TextUtil.normalizePhone(req.getRecipientPhone());
         String rAddr = TextUtil.normalizeAddress(req.getShippingAddress());
@@ -311,11 +311,131 @@ public class PackingService {
     }
 
     // ------------------------------------------------------------
+    // ĐÓNG GÓI ĐƠN ĐÃ XÁC NHẬN (đơn website, đơn tạo ở màn Bán hàng...)
+    // Đơn Nháp -> sửa thoải mái như trước. Đơn đã xác nhận -> chế độ SOÁT: quét SKU để đối chiếu,
+    // quét serial để ghi vào dòng sản phẩm, gắn mã vận đơn, quay video; KHÔNG đổi sản phẩm/giá/số lượng
+    // (đơn đã trừ kho + ghi sổ quỹ, muốn sửa thì sửa ở trang chi tiết đơn).
+    // ------------------------------------------------------------
+
+    /** Nạp đơn bất kỳ (trừ đơn đã huỷ / hoàn trả) để đóng gói & quay video. */
+    @Transactional(readOnly = true)
+    public Order loadOrderForPacking(String orderCode) {
+        Order order = orderRepository.findByOrderCode(orderCode)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy đơn hàng: " + orderCode));
+        if (OrderStatusConstant.CANCELLED.equals(order.getStatus()) || OrderStatusConstant.RETURNED.equals(order.getStatus())) {
+            throw new RuntimeException("Đơn " + orderCode + " đã huỷ / hoàn trả, không đóng gói được!");
+        }
+        order.getDetails().size();
+        return order;
+    }
+
+    /**
+     * Soát 1 sản phẩm quét được trên đơn đã xác nhận. Có serial -> ghi vào dòng còn thiếu serial
+     * (dòng SL > 1 thì tách ra 1 dòng SL 1 mang serial; tổng tiền, tồn kho không đổi vì cùng SKU, cùng giá).
+     */
+    @Transactional
+    public Order verifyScan(String orderCode, String scannedCode, String serialNumber) {
+        Order order = loadForVerify(orderCode);
+        ProductVariant variant = resolveVariant(scannedCode);
+        String sku = variant.getSku();
+        java.util.List<OrderDetail> lines = order.getDetails().stream()
+                .filter(d -> sku.equals(d.getSku()) && (d.getIsCustom() == null || !d.getIsCustom())).toList();
+        if (lines.isEmpty()) {
+            throw new RuntimeException("Sản phẩm " + sku + " KHÔNG có trong đơn này — kiểm tra lại hàng đang đóng!");
+        }
+        String serial = emptyToNull(serialNumber);
+        if (serial == null) {
+            order.getDetails().size();
+            return order;
+        }
+        for (OrderDetail d : order.getDetails()) {
+            if (serial.equalsIgnoreCase(d.getSerialNumber() != null ? d.getSerialNumber() : "")) {
+                throw new RuntimeException("Serial " + serial + " đã quét cho đơn này rồi!");
+            }
+        }
+        OrderDetail target = lines.stream().filter(d -> d.getSerialNumber() == null).findFirst()
+                .orElseThrow(() -> new RuntimeException("Sản phẩm " + sku + " đã đủ serial theo số lượng trong đơn!"));
+        if (target.getQuantity() == null || target.getQuantity() <= 1) {
+            target.setSerialNumber(serial);
+        } else {
+            target.setQuantity(target.getQuantity() - 1);
+            target.setTotalPrice(target.getUnitPrice().multiply(BigDecimal.valueOf(target.getQuantity())));
+            OrderDetail one = OrderDetail.builder()
+                    .order(order).product(target.getProduct()).sku(target.getSku())
+                    .productName(target.getProductName()).quantity(1)
+                    .unitPrice(target.getUnitPrice()).costPrice(target.getCostPrice())
+                    .discount(target.getDiscount()).totalPrice(target.getUnitPrice())
+                    .note(target.getNote()).isCustom(false).serialNumber(serial)
+                    .warrantyMonths(target.getWarrantyMonths())
+                    .warrantyStartDate(target.getWarrantyStartDate()).warrantyEndDate(target.getWarrantyEndDate())
+                    .build();
+            order.getDetails().add(one);
+        }
+        addActivity(order, "Quét serial", "Ghi serial " + serial + " cho " + target.getProductName() + " (trạm đóng gói)");
+        return orderRepository.save(order);
+    }
+
+    /** Gắn mã vận đơn quét được vào đơn đã xác nhận (vd đơn website chưa có vận đơn). */
+    @Transactional
+    public Order attachTracking(String orderCode, String trackingCode) {
+        Order order = loadForVerify(orderCode);
+        String t = emptyToNull(trackingCode);
+        if (t == null) throw new RuntimeException("Thiếu mã vận đơn!");
+        Order other = orderRepository.findFirstByTrackingCodeOrderByCreatedAtDesc(t).orElse(null);
+        if (other != null && !other.getId().equals(order.getId())) {
+            throw new RuntimeException("Vận đơn " + t + " đã thuộc đơn " + other.getOrderCode() + "!");
+        }
+        if (order.getTrackingCode() != null && !order.getTrackingCode().isBlank() && !order.getTrackingCode().equals(t)) {
+            throw new RuntimeException("Đơn " + orderCode + " đã có vận đơn " + order.getTrackingCode() + ", không ghi đè!");
+        }
+        if (!t.equals(order.getTrackingCode())) {
+            order.setTrackingCode(t);
+            addActivity(order, "Gắn vận đơn", "Gắn mã vận đơn " + t + " tại trạm đóng gói");
+        }
+        order.getDetails().size();
+        return orderRepository.save(order);
+    }
+
+    /** Đơn của 1 kênh (vd Website) chưa có video đóng gói. */
+    @Transactional(readOnly = true)
+    public java.util.List<Order> awaitingPacking(String channelCode) {
+        java.util.List<Order> list = orderRepository.findAwaitingPacking(channelCode);
+        list.forEach(o -> o.getDetails().size());
+        return list;
+    }
+
+    private Order loadForVerify(String orderCode) {
+        Order order = orderRepository.findByOrderCode(orderCode)
+                .orElseThrow(() -> new RuntimeException("Không tìm thấy đơn hàng: " + orderCode));
+        String st = order.getStatus();
+        if (OrderStatusConstant.CANCELLED.equals(st) || OrderStatusConstant.RETURNED.equals(st)) {
+            throw new RuntimeException("Đơn " + orderCode + " đã huỷ / hoàn trả!");
+        }
+        return order;
+    }
+
+    // ------------------------------------------------------------
     private Order getDraftOrder(String orderCode) {
         Order order = orderRepository.findByOrderCode(orderCode)
                 .orElseThrow(() -> new RuntimeException("Không tìm thấy đơn hàng: " + orderCode));
         if (!OrderStatusConstant.DRAFT.equals(order.getStatus())) {
             throw new RuntimeException("Đơn " + orderCode + " không còn ở trạng thái Nháp, không thể chỉnh sửa từ trạm đóng gói!");
+        }
+        return order;
+    }
+
+    /** Đơn nhập từ website (mã tham chiếu WEB-...): sản phẩm/tiền/khách lấy từ web, trạm chỉ soát + quay video. */
+    public static boolean isWebOrder(Order order) {
+        String ref = order.getReferenceCode();
+        return ref != null && ref.startsWith("WEB-");
+    }
+
+    /** Đơn Nháp do trạm tạo, được thêm/sửa/xoá sản phẩm. Đơn website (kể cả Nháp vì thiếu hàng) thì không. */
+    private Order getEditableOrder(String orderCode) {
+        Order order = getDraftOrder(orderCode);
+        if (isWebOrder(order)) {
+            throw new RuntimeException("Đơn " + orderCode + " là đơn website: sản phẩm và thông tin khách lấy từ web,"
+                    + " trạm đóng gói chỉ soát hàng và quay video (sửa đơn ở trang chi tiết đơn).");
         }
         return order;
     }

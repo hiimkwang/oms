@@ -97,10 +97,16 @@
             height: 36px;
         }
 
-        /* Sticky Columns */
+        /* Sticky Columns (viền tách rời: cột ghim có bề rộng chính xác, không lọt chữ khi cuộn ngang) */
+        #inventoryTable { border-collapse: separate; border-spacing: 0; }
+
         .sticky-col-1 {
             position: sticky;
             left: 0;
+            /* Cố định đúng 50px để khớp left của cột 2, không hở khe khi cuộn ngang */
+            width: 50px;
+            min-width: 50px;
+            max-width: 50px;
             z-index: 5;
             background-color: #f8f9fb !important;
             border-right: 1px solid #dee2e6 !important;

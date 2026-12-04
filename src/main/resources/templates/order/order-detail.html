@@ -309,6 +309,11 @@
         </div>
 
         <div class="d-flex gap-2 view-element">
+            <a id="btnPackVideo" href="#" class="btn btn-white border fw-medium bg-white text-dark px-3 shadow-sm"
+               title="Mở đơn ở Trạm đóng gói để soát hàng và quay video"
+               onclick="location.href='/ui/packing?order=' + encodeURIComponent(document.getElementById('hiddenOrderCode').value.trim()); return false;">
+                <i class="bi bi-camera-reels me-2"></i>Đóng gói &amp; quay video
+            </a>
             <button id="btnEditOrder" class="btn btn-white border fw-medium bg-white text-dark px-3 shadow-sm"
                     onclick="toggleEditMode(true)">
                 <i class="bi bi-pencil me-2"></i>Sửa thông tin
@@ -841,6 +846,11 @@
     <script th:src="@{/js/packing-video.js}"></script>
 
     <script th:inline="none">
+        // Mã hoá ký tự HTML cho dữ liệu chèn vào trang (tên khách / sản phẩm có thể đến từ website)
+        window.escHtml = function (s) {
+            return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+        };
         // --- HÀM FORMAT SỐ ---
         window.formatNumberInput = function (input) {
             let value = input.value.replace(/[^0-9]/g, '');
@@ -1059,6 +1069,10 @@
                 document.getElementById('btnReturnOrder').style.display = 'none';
             }
 
+            // Nút quay video: chỉ hiện khi đơn còn đóng gói được và chưa có video
+            const _pv = document.getElementById('btnPackVideo');
+            if (_pv) _pv.style.display = (st === 'CANCELLED' || st === 'RETURNED' || currentOrder.packingVideoPath) ? 'none' : '';
+
             renderActionButtons(st, pStatus);
             renderProductTable(currentOrder.details, false);
             renderOrderHistory(currentOrder.activities);
@@ -1078,10 +1092,10 @@
                         <div class="activity-time">${formatDateTime(act.createdAt)}</div>
                         <div class="activity-bullet"></div>
                         <div class="activity-content">
-                            <div class="fw-bold text-dark" style="font-size: 13px;">${act.action}</div>
-                            <div class="text-muted small mt-1">${act.description}</div>
+                            <div class="fw-bold text-dark" style="font-size: 13px;">${escHtml(act.action)}</div>
+                            <div class="text-muted small mt-1">${escHtml(act.description)}</div>
                             <div class="text-muted mt-1" style="font-size: 11px;">
-                                <i class="bi bi-person-circle me-1"></i>Thực hiện bởi: <span class="fw-medium">${act.createdBy || 'Hệ thống'}</span>
+                                <i class="bi bi-person-circle me-1"></i>Thực hiện bởi: <span class="fw-medium">${escHtml(act.createdBy || 'Hệ thống')}</span>
                             </div>
                         </div>
                     </div>
@@ -1177,7 +1191,7 @@
                 let viewExtraHtml = '';
                 if (!isEdit) {
                     if (item.serialNumber || item.warrantyMonths) viewExtraHtml += `<div class="text-success small mt-1"><i class="bi bi-shield-check me-1"></i>S/N: ${item.serialNumber || '---'} | BH: ${item.warrantyMonths || 0} tháng</div>`;
-                    if (item.note) viewExtraHtml += `<div class="text-warning small mt-1"><i class="bi bi-journal-text me-1"></i>${item.note}</div>`;
+                    if (item.note) viewExtraHtml += `<div class="text-warning small mt-1"><i class="bi bi-journal-text me-1"></i>${escHtml(item.note)}</div>`;
                 }
 
                 let snBoxHtml = '';
@@ -1204,7 +1218,7 @@
                             </div>
                         </div>` : '';
 
-                    const noteHtml = item.note ? `<div class="text-warning small mt-1"><i class="bi bi-journal-text me-1"></i>${item.note}</div>` : '';
+                    const noteHtml = item.note ? `<div class="text-warning small mt-1"><i class="bi bi-journal-text me-1"></i>${escHtml(item.note)}</div>` : '';
                     editLinksHtml = `
                         ${noteHtml}
                         <div class="mt-2 d-flex gap-3">
@@ -1217,8 +1231,8 @@
                 html += `
                     <tr${hasSnRow ? ' class="has-sn-row"' : ''}>
                         <td>
-                            <div class="fw-bold text-dark">${name} ${customBadge}</div>
-                            <div class="text-muted mt-1" style="font-size:11px;">SKU: ${item.sku}</div>
+                            <div class="fw-bold text-dark">${escHtml(name)} ${customBadge}</div>
+                            <div class="text-muted mt-1" style="font-size:11px;">SKU: ${escHtml(item.sku)}</div>
                             ${viewExtraHtml} ${editLinksHtml}
                         </td>
                         <td class="text-center align-middle">${qty}</td>
@@ -1527,14 +1541,14 @@
                 html += `
                     <tr>
                         <td class="fw-medium text-dark ps-3 py-2" style="font-size:13px;">
-                            ${item.productName || item.name}
-                            <div class="text-muted" style="font-size:11px;">SKU: ${item.sku}</div>
+                            ${escHtml(item.productName || item.name)}
+                            <div class="text-muted" style="font-size:11px;">SKU: ${escHtml(item.sku)}</div>
                         </td>
                         <td class="text-center py-2">${item.quantity}</td>
                         <td class="text-end py-2">${formatMoney(item.unitPrice)}</td>
                         <td class="text-center py-2 pe-3">
                             <input type="text" class="form-control form-control-sm text-center fw-bold return-qty-input"
-                                   data-sku="${item.sku}" data-name="${item.productName || item.name}"
+                                   data-sku="${escHtml(item.sku)}" data-name="${escHtml(item.productName || item.name)}"
                                    data-price="${item.unitPrice}" max="${item.quantity}" min="0" value="0" oninput="formatNumberInput(this)">
                         </td>
                     </tr>

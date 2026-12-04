@@ -25,6 +25,10 @@ public interface InventoryRepository extends JpaRepository<Inventory, Long> {
     @Query("SELECT i FROM Inventory i WHERE i.variantId = :variantId AND i.branchId = :branchId")
     Optional<Inventory> findByVariantIdAndBranchIdForUpdate(@Param("variantId") Long variantId, @Param("branchId") Long branchId);
 
+    // 1c. Đồng bộ website: các biến thể có tồn kho thay đổi tại chi nhánh kể từ mốc thời gian
+    @Query("SELECT DISTINCT i.variantId FROM Inventory i WHERE i.branchId = :branchId AND i.updatedAt > :since")
+    List<Long> findVariantIdsChangedSince(@Param("branchId") Long branchId, @Param("since") LocalDateTime since);
+
     // 2. Xem 1 sản phẩm đang nằm rải rác ở những chi nhánh nào (Dùng cho Modal Kiểm tra tồn kho)
     List<Inventory> findByVariantId(Long variantId);
 

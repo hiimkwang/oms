@@ -26,6 +26,9 @@ public class SecurityConfig {
                         .requestMatchers("/media/**").permitAll()
                         // Trang lỗi mặc định: cho phép để các trang công khai (gym) báo lỗi gọn gàng
                         .requestMatchers("/error").permitAll()
+                        // Webhook từ website (máy chủ WooCommerce gọi vào, không có phiên đăng nhập):
+                        // controller tự kiểm chữ ký HMAC bằng khoá bí mật, sai chữ ký -> 401
+                        .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/v1/webhooks/woo").permitAll()
                         .requestMatchers("/ui/settings/**").hasRole("ADMIN")
                         .requestMatchers("/api/v1/settings/**").hasRole("ADMIN")
 
@@ -63,7 +66,7 @@ public class SecurityConfig {
                 // để các lời gọi fetch và form POST kèm theo X-XSRF-TOKEN / _csrf.
                 // Riêng API gym (không đăng nhập, không dùng session) thì bỏ qua CSRF.
                 .csrf(csrf -> csrf
-                        .ignoringRequestMatchers("/api/gym/**")
+                        .ignoringRequestMatchers("/api/gym/**", "/api/v1/webhooks/woo")
                         .csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse()));
         return http.build();
     }

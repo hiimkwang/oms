@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: layout(~{::div.setting-wrapper})}">
+<body>
+<div class="setting-wrapper">
+    <style>
+        .ws-title { font-size: 16px; font-weight: 700; color: #1e293b; }
+        .ws-k { font-size: 12px; color: #64748b; }
+        .ws-v { font-size: 13px; font-weight: 600; color: #1e293b; word-break: break-all; }
+        .ws-table th { font-size: 12px; font-weight: 600; color: #475569; background: #f8fafc; padding: 10px 12px; }
+        .ws-table td { font-size: 13px; padding: 10px 12px; vertical-align: top; border-bottom: 1px solid #f1f5f9; }
+        .ws-cand { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+        .ws-cand .sc { font-size: 11px; padding: 1px 6px; border-radius: 10px; background: #e2e8f0; color: #334155; }
+        .ws-cand .sc.hi { background: #dcfce7; color: #166534; }
+        .ws-sku { font-family: Consolas, ui-monospace, monospace; font-size: 12px; color: #475569; }
+        .ws-badge { font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 10px; }
+        .ws-on { background: #dcfce7; color: #166534; } .ws-off { background: #fee2e2; color: #991b1b; }
+        .ws-tabs .btn { font-size: 12px; }
+    </style>
+
+    <div class="row g-4">
+        <div th:replace="~{settings/settings-sidebar :: sidebar}"></div>
+
+        <div class="col-md-9">
+            <!-- 1. TRẠNG THÁI -->
+            <div class="card border-0 shadow-sm rounded-3 mb-4">
+                <div class="card-header bg-white py-3 border-bottom d-flex justify-content-between align-items-center">
+                    <h5 class="ws-title mb-0"><i class="bi bi-arrow-left-right text-primary me-2"></i>Đồng bộ với website mechkey.vn</h5>
+                    <div class="d-flex gap-2">
+                        <button class="btn btn-outline-secondary btn-sm" onclick="wsTest(this)"><i class="bi bi-plug me-1"></i>Thử kết nối</button>
+                        <button class="btn btn-outline-primary btn-sm" onclick="wsPull(this)"><i class="bi bi-cloud-download me-1"></i>Nhận đơn ngay</button>
+                        <button class="btn btn-outline-primary btn-sm" onclick="wsPushAll(this)"><i class="bi bi-cloud-upload me-1"></i>Đẩy toàn bộ tồn kho &amp; giá</button>
+                    </div>
+                </div>
+                <div class="card-body">
+                    <div class="alert alert-light border small mb-3">
+                        <i class="bi bi-info-circle me-1"></i>
+                        OMS là sổ kho gốc: tồn kho chi nhánh chính tự đẩy lên web mỗi 2 phút (hết hàng → web hiện "Hết hàng").
+                        Đơn đặt trên web tự vào OMS ở trạng thái <b>Đã xác nhận</b> và trừ kho ngay; nhân viên mở đơn ở trạm
+                        <a href="/ui/packing">Đóng gói &amp; Quay video</a> để quay video như đơn thường.
+                    </div>
+                    <div class="row g-3" id="wsStatus"><div class="col-12 text-muted small">Đang tải…</div></div>
+                </div>
+            </div>
+
+            <!-- 2. GHÉP SẢN PHẨM -->
+            <div class="card border-0 shadow-sm rounded-3 mb-4">
+                <div class="card-header bg-white py-3 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <h5 class="ws-title mb-0"><i class="bi bi-link-45deg text-primary me-2"></i>Ghép sản phẩm OMS ↔ web
+                        <span class="ws-k ms-2" id="wsLinkStat"></span></h5>
+                    <div class="d-flex gap-2">
+                        <button class="btn btn-outline-secondary btn-sm" onclick="wsLoadProducts(true, this)"><i class="bi bi-arrow-clockwise me-1"></i>Tải lại từ web</button>
+                        <button class="btn btn-primary btn-sm fw-bold" onclick="wsAutoMatch(this)"><i class="bi bi-magic me-1"></i>Tự ghép</button>
+                    </div>
+                </div>
+                <div class="card-body pb-0">
+                    <div class="small text-muted mb-2">
+                        <b>Tự ghép</b> chỉ ghép cặp chắc chắn: trùng SKU, hoặc tên rất giống và cùng mã model.
+                        Cặp chưa chắc hiện gợi ý bên dưới để anh/chị bấm <b>Ghép</b>. Ghép xong: web chưa có SKU sẽ được điền SKU của OMS,
+                        và tồn kho được đẩy lên ngay. Sản phẩm web chưa ghép thì OMS không đụng tới.
+                    </div>
+                    <div class="d-flex gap-2 align-items-center mb-2 flex-wrap">
+                        <div class="btn-group ws-tabs" role="group">
+                            <button class="btn btn-outline-secondary active" data-f="unlinked" onclick="wsFilter(this)">Chưa ghép</button>
+                            <button class="btn btn-outline-secondary" data-f="linked" onclick="wsFilter(this)">Đã ghép</button>
+                            <button class="btn btn-outline-secondary" data-f="all" onclick="wsFilter(this)">Tất cả</button>
+                        </div>
+                        <input id="wsSearch" class="form-control form-control-sm" style="max-width:260px" placeholder="Tìm tên / SKU…" oninput="wsRender()">
+                    </div>
+                </div>
+                <div class="table-responsive" style="max-height:620px">
+                    <table class="table ws-table mb-0">
+                        <thead class="sticky-top"><tr>
+                            <th style="width:42%">Sản phẩm trên web</th>
+                            <th>Sản phẩm OMS</th>
+                        </tr></thead>
+                        <tbody id="wsRows"><tr><td colspan="2" class="text-muted text-center py-4">Bấm "Tải lại từ web" để xem danh sách.</td></tr></tbody>
+                    </table>
+                </div>
+                <datalist id="wsSkuList"></datalist>
+            </div>
+
+            <!-- 2b. GIÁ BÁN -->
+            <div class="card border-0 shadow-sm rounded-3 mb-4">
+                <div class="card-header bg-white py-3 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <h5 class="ws-title mb-0"><i class="bi bi-tag text-primary me-2"></i>Giá bán OMS → web
+                        <span class="ws-badge ms-2" id="wsPriceBadge"></span></h5>
+                    <button class="btn btn-outline-secondary btn-sm" onclick="wsPricePreview(this)"><i class="bi bi-eye me-1"></i>Xem trước thay đổi giá</button>
+                </div>
+                <div class="card-body pb-2">
+                    <div class="small text-muted mb-2">
+                        Giá bán khai trong OMS = <b>giá khách trả</b> trên web. Thấp hơn giá gốc web → thành giá khuyến mãi (giá gốc gạch ngang giữ nguyên như đặt trên web);
+                        bằng/cao hơn giá gốc → thành giá thường, bỏ gạch ngang. Sản phẩm OMS chưa khai giá (0) thì web giữ nguyên giá.
+                        Chỉ áp dụng cho sản phẩm đã ghép. Bật bằng <code>app.woo.price-sync=true</code> sau khi soát giá ở bảng dưới.
+                    </div>
+                    <div id="wsPriceRows" class="small text-muted">Bấm "Xem trước thay đổi giá".</div>
+                </div>
+            </div>
+
+            <!-- 3. ĐƠN WEB -->
+            <div class="card border-0 shadow-sm rounded-3">
+                <div class="card-header bg-white py-3 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <h5 class="ws-title mb-0"><i class="bi bi-bag-check text-primary me-2"></i>Đơn website</h5>
+                    <div class="input-group input-group-sm" style="max-width:320px">
+                        <input id="wsImportNo" class="form-control" placeholder="Số đơn web, vd 1234">
+                        <button class="btn btn-outline-primary" onclick="wsImport(this)">Nhập đơn này</button>
+                    </div>
+                </div>
+                <div class="card-body">
+                    <div class="small text-muted mb-2">Đơn đặt <b>trước</b> lúc bật đồng bộ không tự vào OMS (tránh trừ kho lại đơn cũ đã làm tay) — cần thì nhập từng đơn bằng ô bên phải.</div>
+                    <h6 class="fw-bold small text-danger mt-3" id="wsProbTitle" style="display:none"><i class="bi bi-exclamation-triangle me-1"></i>Cần xử lý</h6>
+                    <div id="wsProblems"></div>
+                    <h6 class="fw-bold small mt-3">Gần đây</h6>
+                    <div id="wsRecent" class="text-muted small">Đang tải…</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        (function () {
+            const API = '/api/v1/settings/web-sync';
+            const WOO_ST = {processing: 'Đang xử lý', 'on-hold': 'Tạm giữ', completed: 'Hoàn thành', cancelled: 'Đã huỷ',
+                refunded: 'Hoàn tiền', failed: 'Thất bại', pending: 'Chờ thanh toán'};
+            let rows = [], filter = 'unlinked';
+
+            const esc = s => (s == null ? '' : String(s)).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+            const fmtTime = s => { if (!s) return '—'; const d = new Date(s); return isNaN(d) ? esc(s) : d.toLocaleString('vi-VN'); };
+            async function api(url, opts) {
+                const r = await fetch(url, Object.assign({headers: {'Content-Type': 'application/json'}}, opts || {}));
+                if (!r.ok) { let m = 'Lỗi ' + r.status; try { const j = await r.json(); m = j.message || m; } catch (e) {} throw new Error(m); }
+                return r.status === 204 ? null : r.json();
+            }
+            async function busy(btn, fn) {
+                const html = btn ? btn.innerHTML : null;
+                if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Đang chạy…'; }
+                try { return await fn(); }
+                catch (e) { Swal.fire({icon: 'error', title: 'Không thực hiện được', text: e.message}); }
+                finally { if (btn) { btn.disabled = false; btn.innerHTML = html; } }
+            }
+            const ok = t => Toast.fire({icon: 'success', title: t});
+            function showErrors(title, errs) {
+                if (!errs || !errs.length) return;
+                Swal.fire({icon: 'warning', title: title, html: '<div class="text-start small">' + errs.slice(0, 15).map(esc).join('<br>') + (errs.length > 15 ? '<br>…' : '') + '</div>'});
+            }
+
+            // ---------- trạng thái ----------
+            async function loadStatus() {
+                const s = await api(API + '/status');
+                const badge = (on, a, b) => `<span class="ws-badge ${on ? 'ws-on' : 'ws-off'}">${on ? a : b}</span>`;
+                const kv = (k, v) => `<div class="col-md-4 col-6"><div class="ws-k">${k}</div><div class="ws-v">${v}</div></div>`;
+                document.getElementById('wsStatus').innerHTML =
+                    kv('Đồng bộ tự động', badge(s.enabled, 'Đang bật', 'Đang tắt')) +
+                    kv('Khoá API WooCommerce', badge(s.hasApiKey, 'Đã có', 'Chưa có')) +
+                    kv('Khoá bí mật webhook', badge(s.hasWebhookSecret, 'Đã có', 'Chưa có')) +
+                    kv('Website', esc(s.baseUrl)) +
+                    kv('Chi nhánh trừ kho', esc(s.branch || '—')) +
+                    kv('Kênh bán gắn cho đơn web', esc(s.channelCode)) +
+                    kv('Địa chỉ webhook (dán vào WooCommerce)', `<span class="ws-sku">${esc(s.webhookUrl)}</span>`) +
+                    kv('Bắt đầu nhận đơn từ', fmtTime(s.syncStartAt)) +
+                    kv('Sản phẩm đã ghép', esc(s.linkCount)) +
+                    kv('Quét đơn gần nhất', fmtTime(s.lastOrderPullAt)) +
+                    kv('Đẩy tồn kho gần nhất', fmtTime(s.lastStockSyncAt)) +
+                    kv('Đối chiếu toàn bộ gần nhất', fmtTime(s.lastFullSyncAt));
+                renderOrders(s);
+            }
+
+            function orderLine(o) {
+                const st = WOO_ST[o.wooStatus] || o.wooStatus || '';
+                const link = o.orderCode ? `<a href="/ui/orders/detail/${encodeURIComponent(o.orderCode)}">${esc(o.orderCode)}</a>` : '<span class="text-muted">chưa tạo đơn</span>';
+                return `<tr><td>#${esc(o.number)}</td><td>${esc(st)}</td><td>${link}</td><td class="text-muted">${fmtTime(o.syncedAt)}</td>
+                    <td>${o.problem ? '<span class="text-danger">' + esc(o.problem) + '</span>' : ''}</td></tr>`;
+            }
+            function table(list) {
+                return `<div class="table-responsive"><table class="table ws-table mb-0"><thead><tr><th>Đơn web</th><th>Trạng thái web</th><th>Đơn OMS</th><th>Lúc đồng bộ</th><th>Ghi chú</th></tr></thead>
+                    <tbody>${list.map(orderLine).join('')}</tbody></table></div>`;
+            }
+            function renderOrders(s) {
+                const probs = s.problems || [];
+                document.getElementById('wsProbTitle').style.display = probs.length ? '' : 'none';
+                document.getElementById('wsProblems').innerHTML = probs.length ? table(probs) : '';
+                document.getElementById('wsRecent').innerHTML = (s.recent || []).length ? table(s.recent) : 'Chưa có đơn web nào được đồng bộ.';
+            }
+
+            // ---------- ghép sản phẩm ----------
+            window.wsLoadProducts = (refresh, btn) => busy(btn, async () => {
+                const d = await api(API + '/products?refresh=' + (refresh ? 'true' : 'false'));
+                rows = d.rows || [];
+                document.getElementById('wsLinkStat').textContent = `${d.linked}/${d.total} đã ghép`;
+                wsRender();
+            });
+            window.wsFilter = btn => {
+                document.querySelectorAll('.ws-tabs .btn').forEach(b => b.classList.toggle('active', b === btn));
+                filter = btn.dataset.f; wsRender();
+            };
+            window.wsRender = () => {
+                const q = (document.getElementById('wsSearch').value || '').trim().toLowerCase();
+                const list = rows.filter(r => (filter === 'all' || (filter === 'linked') === !!r.linkId)
+                    && (!q || (r.web.name + ' ' + (r.web.sku || '') + ' ' + (r.linkedSku || '')).toLowerCase().includes(q)));
+                const tb = document.getElementById('wsRows');
+                if (!list.length) { tb.innerHTML = '<tr><td colspan="2" class="text-muted text-center py-4">Không có dòng nào.</td></tr>'; return; }
+                tb.innerHTML = list.slice(0, 400).map(r => {
+                    const w = r.web, key = w.productId + ':' + w.variationId;
+                    const left = `<div class="fw-semibold">${esc(w.name)}</div>
+                        <div class="ws-sku">SKU web: ${esc(w.sku || '— (chưa có)')} · Tồn web: ${w.stock == null ? '—' : esc(w.stock)}
+                        ${w.status && w.status !== 'publish' ? ' · <span class="text-warning">' + esc(w.status) + '</span>' : ''}</div>`;
+                    let right;
+                    if (r.linkId) {
+                        right = `<div><span class="ws-sku">${esc(r.linkedSku)}</span> — ${esc(r.linkedName || '')}</div>
+                            <div class="ws-k">Đã đẩy tồn: ${r.lastPushedStock == null ? 'chưa' : esc(r.lastPushedStock)}
+                            · <a href="#" class="text-danger" onclick="wsUnlink(${r.linkId});return false;">Bỏ ghép</a></div>`;
+                    } else {
+                        right = (r.candidates || []).map(c => `<div class="ws-cand">
+                            <span class="sc ${c.score >= 0.8 ? 'hi' : ''}">${c.reason === 'trùng SKU' ? 'trùng SKU' : Math.round(c.score * 100) + '%'}</span>
+                            <span class="ws-sku">${esc(c.sku)}</span><span class="small">${esc(c.name)}</span>
+                            <button class="btn btn-sm btn-outline-primary py-0 px-2 ms-auto" data-sku="${esc(c.sku)}" onclick="wsLink(this.dataset.sku, ${w.productId}, ${w.variationId}, this)">Ghép</button></div>`).join('')
+                            + `<div class="input-group input-group-sm mt-1" style="max-width:340px">
+                                <input class="form-control ws-manual" list="wsSkuList" placeholder="Gõ SKU / tên OMS để ghép tay" data-key="${key}" oninput="wsSuggest(this)">
+                                <button class="btn btn-outline-secondary" onclick="wsLinkManual(this, ${w.productId}, ${w.variationId})">Ghép</button></div>`;
+                    }
+                    return `<tr><td>${left}</td><td>${right}</td></tr>`;
+                }).join('') + (list.length > 400 ? '<tr><td colspan="2" class="text-muted small">… còn ' + (list.length - 400) + ' dòng, dùng ô tìm để lọc.</td></tr>' : '');
+            };
+            window.wsAutoMatch = btn => busy(btn, async () => {
+                const r = await api(API + '/products/auto-match', {method: 'POST'});
+                ok(`Đã ghép ${r.linked} cặp (${r.bySku} theo SKU, ${r.byName} theo tên). ${r.needReview} cặp cần anh/chị duyệt.`);
+                showErrors('Có lỗi khi cập nhật web', r.errors);
+                await wsLoadProducts(false); await loadStatus();
+            });
+            window.wsLink = (sku, pid, vid, btn) => busy(btn, async () => {
+                const r = await api(API + '/links', {method: 'POST', body: JSON.stringify({sku, wooProductId: pid, wooVariationId: vid})});
+                ok(r.message); showErrors('Có lỗi khi cập nhật web', r.errors);
+                await wsLoadProducts(false);
+            });
+            window.wsLinkManual = (btn, pid, vid) => {
+                const v = (btn.previousElementSibling.value || '').trim();
+                const sku = v.split(' — ')[0].trim();
+                if (!sku) { Toast.fire({icon: 'warning', title: 'Gõ SKU sản phẩm OMS trước'}); return; }
+                wsLink(sku, pid, vid, btn);
+            };
+            window.wsUnlink = id => Swal.fire({icon: 'question', title: 'Bỏ ghép sản phẩm này?', text: 'OMS sẽ thôi cập nhật tồn kho sản phẩm này lên web.', showCancelButton: true, confirmButtonText: 'Bỏ ghép', cancelButtonText: 'Thôi'})
+                .then(async res => { if (!res.isConfirmed) return; try { const r = await api(API + '/links/' + id, {method: 'DELETE'}); if (r && r.errors && r.errors.length) showErrors(r.message, r.errors); else ok('Đã bỏ ghép'); await wsLoadProducts(false); } catch (e) { Swal.fire({icon: 'error', text: e.message}); } });
+            let sugTimer = null;
+            window.wsSuggest = el => {
+                clearTimeout(sugTimer);
+                const q = el.value.trim(); if (q.length < 2 || q.includes(' — ')) return;
+                sugTimer = setTimeout(async () => {
+                    try {
+                        const list = await api('/api/v1/packing/search?keyword=' + encodeURIComponent(q));
+                        document.getElementById('wsSkuList').innerHTML = (list || []).map(v => `<option value="${esc(v.sku)} — ${esc(v.name)}">`).join('');
+                    } catch (e) {}
+                }, 300);
+            };
+
+            // ---------- nút thao tác ----------
+            window.wsTest = btn => busy(btn, async () => { const r = await api(API + '/test', {method: 'POST'}); ok(r.message); });
+            window.wsPull = btn => busy(btn, async () => {
+                const r = await api(API + '/orders/pull', {method: 'POST'});
+                ok(`Đã quét ${r.fetched} đơn: ${r.created} tạo mới, ${r.updated} cập nhật, ${r.cancelled} huỷ.`);
+                showErrors('Có đơn cần xử lý', r.messages); await loadStatus();
+            });
+            const money = v => v == null ? '—' : Number(v).toLocaleString('vi-VN') + 'đ';
+            const priceCell = (reg, sale) => sale != null
+                ? `<s class="text-muted">${money(reg)}</s> <b>${money(sale)}</b>` : `<b>${money(reg)}</b>`;
+            window.wsPricePreview = btn => busy(btn, async () => {
+                const r = await api(API + '/prices/preview');
+                const badge = document.getElementById('wsPriceBadge');
+                badge.className = 'ws-badge ms-2 ' + (r.enabled ? 'ws-on' : 'ws-off');
+                badge.textContent = r.enabled ? 'Đang bật' : 'Đang tắt';
+                const el = document.getElementById('wsPriceRows');
+                if (!r.rows.length) { el.innerHTML = 'Chưa có sản phẩm đã ghép nào khai giá bán trong OMS.'; return; }
+                const changes = r.rows.filter(x => x.change);
+                el.innerHTML = `<div class="mb-2">${r.rows.length} sản phẩm đã ghép có giá OMS, <b>${changes.length}</b> sẽ đổi giá trên web khi bật.</div>
+                  <div class="table-responsive"><table class="table ws-table mb-0"><thead><tr>
+                    <th>Sản phẩm web</th><th>Giá OMS</th><th>Web hiện tại</th><th>Web sau khi bật</th></tr></thead><tbody>` +
+                  r.rows.map(x => {
+                      const after = !x.change ? '<span class="text-muted">giữ nguyên</span>'
+                          : priceCell(x.newRegular != null ? x.newRegular : x.webRegular, x.newSale);
+                      const up = x.change && x.customerPaysNow != null && Number(x.omsPrice) > Number(x.customerPaysNow);
+                      return `<tr${x.change ? ' class="table-warning"' : ''}><td>${esc(x.webName)}<div class="ws-sku">${esc(x.sku)}</div></td>
+                        <td>${money(x.omsPrice)}${up ? ' <span class="badge bg-danger">khách trả cao hơn</span>' : ''}</td>
+                        <td>${priceCell(x.webRegular, x.webSale)}</td><td>${after}</td></tr>`;
+                  }).join('') + '</tbody></table></div>';
+            });
+
+            window.wsPushAll = btn => busy(btn, async () => {
+                const r = await api(API + '/stock/push-all', {method: 'POST'});
+                ok(`Đã đẩy tồn kho ${r.pushed}/${r.checked} sản phẩm, đổi giá ${r.priceChanged}/${r.priceChecked} sản phẩm có giá OMS.`);
+                showErrors('Có lỗi khi đẩy tồn kho / giá', r.errors); await loadStatus();
+            });
+            window.wsImport = btn => busy(btn, async () => {
+                const no = document.getElementById('wsImportNo').value.trim();
+                if (!no) throw new Error('Nhập số đơn web');
+                const r = await api(API + '/orders/import', {method: 'POST', body: JSON.stringify({number: no})});
+                const txt = {CREATED: 'Đã tạo đơn', CREATED_DRAFT: 'Đã tạo đơn NHÁP (thiếu hàng)', UPDATED: 'Đã cập nhật đơn', CANCELLED: 'Đã huỷ đơn',
+                    SKIPPED: 'Đơn đã có, không đổi gì', WAITING: 'Đơn chưa thanh toán / đã huỷ trên web — chưa tạo', WARNING: 'Cần kiểm tra', ERROR: 'Lỗi'}[r.outcome] || r.outcome;
+                Swal.fire({icon: r.outcome === 'ERROR' ? 'error' : (r.message ? 'warning' : 'success'), title: txt + (r.orderCode ? ' ' + r.orderCode : ''), text: r.message || ''});
+                await loadStatus();
+            });
+
+            loadStatus().catch(e => { document.getElementById('wsStatus').innerHTML = '<div class="col-12 text-danger small">' + esc(e.message) + '</div>'; });
+        })();
+    </script>
+</div>
+</body>
+</html>

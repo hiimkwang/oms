@@ -23,6 +23,13 @@ public class PackingOrderResponse {
     private String note;
     private BigDecimal totalAmount;
     private String packingVideoPath;
+    /** true = đơn Nháp (thêm/sửa/xoá sản phẩm được); false = đơn đã xác nhận, trạm chỉ soát + quay video. */
+    private boolean editable;
+    private String salesChannelCode;
+    private String referenceCode;
+    private BigDecimal codAmount;
+    /** PAID / UNPAID...: trạm hiện "CHƯA THANH TOÁN" cho đơn chuyển khoản chưa nhận tiền (COD = 0). */
+    private String paymentStatus;
     private List<Item> items;
 
     @Data
@@ -59,6 +66,11 @@ public class PackingOrderResponse {
                 .note(order.getNote())
                 .totalAmount(order.getTotalAmount())
                 .packingVideoPath(order.getPackingVideoPath())
+                .editable("DRAFT".equals(order.getStatus()) && !com.oms.module.packing.service.PackingService.isWebOrder(order))
+                .paymentStatus(order.getPaymentStatus())
+                .salesChannelCode(order.getSalesChannelCode())
+                .referenceCode(order.getReferenceCode())
+                .codAmount(order.getCodAmount())
                 .items(items)
                 .build();
     }

@@ -13,7 +13,11 @@
   const state = {
     running:false, recording:false, videoSaved:false,
     panoStream:null, qrStream:null, sameDevice:false,
-    order:null,                 // {orderCode, trackingCode}
+    order:null,                 // {orderCode, trackingCode, referenceCode, editable}
+                                // editable=false: đơn đã xác nhận (đơn website...) -> chỉ SOÁT hàng + quay video
+    verified:{},                // chế độ soát: số chiếc đã quét theo SKU (không kèm serial)
+    queuedOrder:null,           // đơn chờ mở ngay khi bật camera (?order=... / bấm đơn web khi chưa bật camera)
+    awaiting:[],                // đơn website chờ đóng gói
     pending:null,               // {sku,name,price} đang chờ serial
     // Ghi 2 luồng RIÊNG: toàn cảnh (pano) + cam QR. Merge thành video thứ 3 làm ở trang chi tiết đơn.
     recorderPano:null, chunksPano:[], recorderQr:null, chunksQr:[],
@@ -190,6 +194,11 @@
     $('startBtn').disabled=true; $('stopSysBtn').disabled=false;
     state.fpsTs=performance.now(); state.frames=0;
     renderLoop();
+    // Đơn được chọn sẵn (mở từ trang chi tiết đơn / bấm đơn website trước khi bật camera) -> mở luôn
+    if(state.queuedOrder && !state.order){
+      const q=state.queuedOrder; state.queuedOrder=null;
+      await resumeOrder(q, ''); return;
+    }
     // Lần trước lỡ rời trang khi đang có đơn dở -> hỏi tiếp tục luôn
     const pend=loadPendingOrder();
     if(pend && !state.order){
@@ -233,7 +242,7 @@
     const t=fmtTime(new Date());
     ctx.strokeText(t,14,12); ctx.fillStyle='#ffe600'; ctx.fillText(t,14,12);
     if(state.recording && state.order){
-      const o='ĐƠN: '+(state.order.trackingCode||state.order.orderCode);
+      const o='ĐƠN: '+(state.order.trackingCode||state.order.referenceCode||state.order.orderCode);
       ctx.strokeText(o,14,12+fs*1.3); ctx.fillStyle='#ff5b5b'; ctx.fillText(o,14,12+fs*1.3);
       const r=Math.max(6,Math.round(fs*0.4));
       ctx.fillStyle='#ef4444'; ctx.beginPath(); ctx.arc(w-14-r,12+fs*0.55,r,0,7); ctx.fill();
@@ -402,10 +411,31 @@
     code=(code||'').trim(); if(code.length<3) return;
     if(state.order && code===state.order.trackingCode) return;
     if(!state.running){ toast('Hãy bấm "Bắt đầu hệ thống" (bật camera) trước khi tạo đơn.','err'); return; }
+    // 0. Đang mở đơn đã xác nhận (đơn website) chưa có vận đơn -> GẮN vận đơn vào đơn này, không tạo đơn mới
+    if(state.order && !state.order.editable && !state.order.trackingCode){
+      // Camera có thể đọc nhầm mã vạch hộp / QR serial trước tem vận đơn -> hỏi lại (mã gắn rồi không đổi được)
+      if(fromCamera && !window.confirm('Camera đọc được mã: '+code+'\n\nĐây có phải MÃ VẬN ĐƠN của đơn '
+          +(state.order.referenceCode||state.order.orderCode)+' không?\n(Bấm Huỷ nếu là mã sản phẩm / serial)')){
+        state.lastTracking=code; $('skuInput').focus(); return;
+      }
+      try{
+        const data=await apiJSON(API+'/orders/'+encodeURIComponent(state.order.orderCode)+'/tracking',
+          {method:'PUT',body:JSON.stringify({trackingCode:code})});
+        state.order.trackingCode=code; state.lastTracking=code; savePendingOrder();
+        $('trackingInput').value=code; if(fromCamera) beep();
+        toast('Đã gắn vận đơn '+code+' vào đơn '+data.orderCode,'ok');
+      }catch(e){ state.lastTracking=code; errBeep(); toast('Không gắn được vận đơn: '+e.message,'err'); }
+      return;
+    }
     // 1. Kiểm tra vận đơn đã có đơn chưa
     let ex=null;
     try{ ex=await apiJSON(API+'/orders/by-tracking/'+encodeURIComponent(code)); }catch(e){}
     if(ex && ex.exists){
+      // Đơn đã xác nhận (đơn website đã gắn vận đơn, đơn bán tại màn Bán hàng...) -> mở để soát & quay video
+      if(['CONFIRMED','PROCESSING','SHIPPING','COMPLETED'].includes(ex.status) && !state.order
+         && window.confirm('Vận đơn '+code+' thuộc đơn '+ex.orderCode+' ('+(STATUS_VI[ex.status]||ex.status)+').\n\nMỞ ĐƠN NÀY để soát hàng & quay video?')){
+        await resumeOrder(ex.orderCode, code); return;
+      }
       // Đơn NHÁP dở dang (lỡ bấm Back / tải lại trang) -> cho TIẾP TỤC thay vì bắt làm lại từ đầu
       if(ex.status==='DRAFT' && !state.order
          && window.confirm('Vận đơn '+code+' đã có đơn nháp '+ex.orderCode+' CHƯA HOÀN TẤT.\n\nTIẾP TỤC đóng gói đơn này? (video sẽ quay mới từ bây giờ)')){
@@ -425,6 +455,12 @@
     if(fromCamera && !$('autoCreate').checked){   // camera quét nhưng tắt tự tạo -> chỉ điền, chờ bấm nút
       state.lastTracking=code; $('trackingInput').value=code;
       toast('Đã quét vận đơn '+code+' — bấm "Tạo đơn"'); return;
+    }
+    // Còn đơn website chờ đóng gói -> hỏi lại trước khi tạo đơn nháp mới (tránh 1 đơn web thành 2 đơn OMS)
+    const waitingWeb=state.awaiting.filter(a=>!state.order || a.orderCode!==state.order.orderCode);
+    if(waitingWeb.length && !window.confirm('Vận đơn '+code+' chưa có đơn trên OMS.\n\nĐang có '+waitingWeb.length
+        +' đơn WEBSITE chờ đóng gói. Nếu đây là đơn website: bấm Huỷ, chọn đơn ở danh sách bên phải rồi quét lại vận đơn.\n\nBấm OK để TẠO ĐƠN NHÁP MỚI.')){
+      state.lastTracking=code; return;
     }
     if(fromCamera) beep();
     if(state.order){                           // đóng đơn đang dở trước khi mở đơn mới
@@ -446,7 +482,8 @@
   async function createDraft(trackingCode){
     try{
       const data=await apiJSON(API+'/orders',{method:'POST',body:JSON.stringify(Object.assign({trackingCode}, orderInfoPayload()))});
-      state.order={orderCode:data.orderCode, trackingCode:trackingCode};
+      state.order={orderCode:data.orderCode, trackingCode:trackingCode, editable:true};
+      state.verified={};
       state.videoSaved=false;   // đơn mới -> cho phép lưu video mới
       state.lastTracking=trackingCode;
       savePendingOrder(); armBackTrap();
@@ -495,9 +532,12 @@
     if(document.activeElement && document.activeElement.blur) document.activeElement.blur();
     // Tự lưu thông tin khách nếu người dùng đã nhập mà chưa bấm Lưu
     const nm=$('recipientName').value.trim(), ph=$('recipientPhone').value.trim(), ad=$('recipientAddr').value.trim();
-    // Luôn lưu (kèm mã đơn sàn/nguồn/chi nhánh) để không sót thông tin đơn dù chưa nhập người nhận
-    try{ await apiJSON(API+'/orders/'+state.order.orderCode+'/recipient',
-      {method:'PUT',body:JSON.stringify(Object.assign({recipientName:nm,recipientPhone:ph,shippingAddress:ad}, orderInfoPayload()))}); }catch(e){}
+    // Luôn lưu (kèm mã đơn sàn/nguồn/chi nhánh) để không sót thông tin đơn dù chưa nhập người nhận.
+    // Đơn đã xác nhận (đơn website) thì KHÔNG ghi: thông tin khách/nguồn đơn đã có sẵn từ web.
+    if(state.order.editable!==false){
+      try{ await apiJSON(API+'/orders/'+state.order.orderCode+'/recipient',
+        {method:'PUT',body:JSON.stringify(Object.assign({recipientName:nm,recipientPhone:ph,shippingAddress:ad}, orderInfoPayload()))}); }catch(e){}
+    }
     // Nếu vẫn đang quay (chưa bấm Tắt camera) thì dừng & lưu video luôn; nếu đã lưu trước đó thì bỏ qua.
     const savedInfo=await stopAndSaveVideo();
     const order=state.order; state.order=null; state.pending=null; state.videoSaved=false; $('pendingBox').style.display='none';
@@ -507,7 +547,9 @@
     stopWarnTimer();
     resetOrderPanel();
     clearPendingOrder(); disarmBackTrap();
+    state.verified={}; setReadOnlyMode(false);
     toast('Đã hoàn tất đơn '+order.orderCode+(savedInfo?' • video: '+savedInfo:''),'ok');
+    loadAwaiting();
     return true;
   }
 
@@ -521,6 +563,10 @@
       // tra cứu để hiển thị tên, chờ serial
       try{
         const v=await apiJSON(API+'/lookup/'+encodeURIComponent(sku));
+        if(state.order.editable===false && !(state.items||[]).some(it=>it.sku===v.sku)){
+          errBeep(); toast('Sản phẩm '+v.name+' ('+v.sku+') KHÔNG có trong đơn này — kiểm tra lại hàng!','err');
+          $('skuInput').select(); return;
+        }
         state.pending={sku:v.sku, name:v.name, price:v.price};
         $('pendingBox').style.display='block';
         $('pendingBox').innerHTML='⏳ Chờ serial cho: <b>'+esc(v.name)+'</b> ('+esc(v.sku)+'). Quét serial hoặc bấm Enter ở ô serial để bỏ qua.';
@@ -532,18 +578,39 @@
         await searchProducts(sku);   // mã lạ / barcode lỗi -> gợi ý theo tên/SKU gần giống
       }
     }else{
-      const ok=await addItem(sku, null);
+      const ok=state.order.editable===false ? await verifyItem(sku, null) : await addItem(sku, null);
       if(ok){ $('skuInput').value=''; $('skuInput').focus(); }
-      else { await searchProducts(sku); }
+      else if(state.order.editable!==false){ await searchProducts(sku); }
+      else { $('skuInput').select(); }
     }
   }
+  // CHẾ ĐỘ SOÁT (đơn đã xác nhận): đối chiếu sản phẩm quét được với đơn, có serial thì ghi vào dòng sản phẩm
+  async function verifyItem(code, serialNumber){
+    try{
+      const v=await apiJSON(API+'/lookup/'+encodeURIComponent(code));   // quét barcode cũng ra đúng SKU chuẩn
+      const data=await apiJSON(API+'/orders/'+encodeURIComponent(state.order.orderCode)+'/verify',
+        {method:'POST',body:JSON.stringify({sku:v.sku, serialNumber})});
+      state.items=data.items||[];
+      if(!serialNumber){
+        const n=(state.verified[v.sku]||0)+1, need=unitsNeed(v.sku);
+        if(n>need){ state.verified[v.sku]=need; renderItems(data); errBeep();
+          toast(v.name+' đã soát đủ số lượng trong đơn — kiểm tra có bỏ THỪA hàng không!','err'); return true; }
+        state.verified[v.sku]=n;
+      }
+      renderItems(data); beep(); return true;
+    }catch(e){ errBeep(); toast(e.message,'err'); return false; }
+  }
+  // Số chiếc (chưa có serial) của 1 SKU trong đơn
+  function unitsNeed(sku){ return (state.items||[]).filter(it=>it.sku===sku && !it.serialNumber).reduce((s,it)=>s+(it.quantity||0),0); }
+  function lineVerified(it){ return !!it.serialNumber || (state.verified[it.sku]||0) >= unitsNeed(it.sku); }
   async function onSerialScanned(serial){
     serial=(serial||'').trim();
     if(!state.pending){ // không có sản phẩm chờ -> bỏ qua
       $('serialInput').value=''; $('skuInput').focus(); return; }
     const sku=state.pending.sku;
     state.pending=null; $('pendingBox').style.display='none';
-    await addItem(sku, serial||null);
+    if(state.order && state.order.editable===false) await verifyItem(sku, serial||null);
+    else await addItem(sku, serial||null);
     $('serialInput').value=''; $('skuInput').value=''; $('skuInput').focus();
     updateScanWarning();
   }
@@ -561,8 +628,20 @@
     const body=$('itemsBody');
     state.items=(data && data.items) ? data.items : [];
     const needSn=$('requireSerial').checked;
+    const ro=!!(state.order && state.order.editable===false);   // đơn đã xác nhận: chỉ soát, không sửa giá/xoá dòng
     if(!data.items || data.items.length===0){
       body.innerHTML='<div class="pk-empty"><i class="bi bi-inbox"></i>Chưa có sản phẩm — quét mã để thêm</div>';
+    }else if(ro){
+      body.innerHTML=data.items.map(it=>{
+        const okLine=lineVerified(it);
+        const sn=it.serialNumber ? esc(it.serialNumber) : (okLine ? '✓ đã soát' : (needSn ? '⚠ thiếu serial' : 'chưa soát'));
+        return `<div class="pk-item${okLine ? '' : ' no-sn'}" data-id="${it.id}">
+          <span class="nm">${esc(it.productName)}</span>
+          <span class="qty">${it.quantity}</span>
+          <span class="sn">${sn}</span>
+          <span class="text-end small">${fmtInt(it.unitPrice)}</span>
+          <span></span>
+        </div>`; }).join('');
     }else{
       body.innerHTML=data.items.map(it=>`<div class="pk-item${needSn && !it.serialNumber ? ' no-sn' : ''}" data-id="${it.id}">
         <span class="nm">${esc(it.productName)}</span>
@@ -607,18 +686,79 @@
   async function resumeOrder(orderCode, trackingCode){
     try{
       const data=await apiJSON(API+'/orders/'+encodeURIComponent(orderCode));
-      state.order={orderCode:data.orderCode, trackingCode:trackingCode||data.trackingCode||''};
+      const editable=data.editable!==false;
+      state.order={orderCode:data.orderCode, trackingCode:trackingCode||data.trackingCode||'',
+        referenceCode:data.referenceCode||'', editable};
+      state.verified={};
       state.videoSaved=false; state.lastTracking=state.order.trackingCode;
       savePendingOrder(); armBackTrap();
       $('orderCodeBox').textContent=data.orderCode; $('trackingInput').value=state.order.trackingCode;
       const link=$('openOrderLink'); link.href='/ui/orders/detail/'+data.orderCode; link.classList.remove('d-none');
       setState('rec','ĐANG GHI');
       $('skuInput').disabled=false; $('serialInput').disabled=false; $('finishBtn').disabled=false; $('saveRecipientBtn').disabled=false;
-      renderItems(data); startWarnTimer();
+      setReadOnlyMode(!editable, data);
+      renderItems(data); startWarnTimer(); renderAwaiting();
       if(state.running && !state.recording) startRecording();
-      toast('Tiếp tục đơn '+data.orderCode+' ('+(data.items||[]).length+' SP đã quét) • đang ghi hình','ok');
+      if(editable){
+        toast('Tiếp tục đơn '+data.orderCode+' ('+(data.items||[]).length+' SP đã quét) • đang ghi hình','ok');
+      }else{
+        toast('Đang soát đơn '+(data.referenceCode||data.orderCode)+' • quét '+(state.order.trackingCode?'sản phẩm':'VẬN ĐƠN rồi sản phẩm')+' • đang ghi hình','ok');
+      }
       $('skuInput').focus();
     }catch(e){ clearPendingOrder(); toast('Không nạp được đơn: '+e.message,'err'); }
+  }
+
+  // Đơn đã xác nhận: khoá phần sửa thông tin khách / nguồn đơn (đã có sẵn), hiện thông tin để đối chiếu
+  function setReadOnlyMode(ro, data){
+    ['recipientName','recipientPhone','recipientAddr','pkReference'].forEach(id=>{ const el=$(id); if(el) el.readOnly=ro; });
+    ['pkChannel','pkBranch'].forEach(id=>{ const el=$(id); if(el) el.disabled=ro; });
+    if(ro){
+      $('saveRecipientBtn').disabled=true;
+      $('recipientName').value=(data&&data.customerName)||'';
+      $('recipientPhone').value='';
+      $('recipientAddr').value=(data&&data.shippingAddress)||'';
+      if($('pkReference')) $('pkReference').value=(data&&data.referenceCode)||'';
+      const cod=data&&Number(data.codAmount||0);
+      $('orderCodeBox').innerHTML=esc(data.orderCode)+' <span class="pk-verify-tag">SOÁT ĐƠN'+payLabel(cod, data.paymentStatus, true)+'</span>';
+    }
+  }
+
+  // Nhãn thanh toán: COD -> thu hộ; đã trả -> Đã TT/CK; chuyển khoản chưa nhận tiền -> CHƯA THANH TOÁN (đỏ, đừng gửi vội)
+  function payLabel(cod, paymentStatus, prefixDot){
+    let s;
+    if(cod>0) s='COD '+vnd(cod);
+    else if(paymentStatus==='PAID') s='Đã TT/CK';
+    else s='<b class="text-danger">CHƯA THANH TOÁN</b>';
+    return (prefixDot?' • ':'')+s;
+  }
+
+  /* ---------- Đơn website chờ đóng gói ---------- */
+  async function loadAwaiting(){
+    try{ state.awaiting=await apiJSON(API+'/awaiting')||[]; }catch(e){ state.awaiting=[]; }
+    renderAwaiting();
+  }
+  function renderAwaiting(){
+    const box=$('webList'); if(!box) return;
+    $('webCount').textContent=state.awaiting.length;
+    if(!state.awaiting.length){ box.innerHTML='<span class="text-muted">Không có đơn website nào đang chờ.</span>'; return; }
+    box.innerHTML=state.awaiting.map(a=>{
+      const active=state.order && state.order.orderCode===a.orderCode;
+      const cod=Number(a.codAmount||0);
+      const st=a.status==='DRAFT' ? ' • <span class="text-danger">Nháp (thiếu hàng?)</span>' : '';
+      return `<button type="button" class="pk-web-item${active?' active':''}" data-code="${esc(a.orderCode)}">
+        <span class="r1"><span>${esc(a.referenceCode||a.orderCode)}${st}</span><span>${payLabel(cod, a.paymentStatus, false)}</span></span>
+        <span class="r2 d-block">${esc(a.customerName||'')} — ${esc((a.items||[]).join(', '))}</span></button>`;
+    }).join('');
+  }
+  async function openWebOrder(code){
+    if(state.order && state.order.orderCode===code) return;
+    if(!state.running){
+      state.queuedOrder=code;
+      toast('Bấm "Bắt đầu hệ thống" để bật camera — đơn '+code+' sẽ mở ngay.','ok');
+      $('startBtn').focus(); return;
+    }
+    if(state.order){ const done=await finishOrder(); if(!done) return; }
+    await resumeOrder(code, '');
   }
 
   // CHẶN NÚT BACK khi đang có đơn dở: đẩy 1 mục "bẫy" vào lịch sử trình duyệt; bấm Back (chuột/phím/Alt+←)
@@ -680,6 +820,14 @@
     const items=state.items||[];
     if(items.length===0) return {text:'CHƯA QUÉT MÃ SẢN PHẨM', danger:true};
     if(state.pending) return {text:'CHƯA QUÉT SERIAL: '+state.pending.name, danger:false};
+    if(state.order.editable===false){
+      if(!state.order.trackingCode) return {text:'CHƯA QUÉT MÃ VẬN ĐƠN', danger:true};
+      const miss=items.filter(it=>!lineVerified(it));
+      if(!miss.length) return null;
+      let names=miss.map(it=>it.productName).join(', ');
+      if(names.length>70) names=names.slice(0,70)+'…';
+      return {text:($('requireSerial').checked?'CHƯA QUÉT SERIAL':'CHƯA SOÁT ĐỦ HÀNG')+' ('+miss.length+' SP): '+names, danger:false};
+    }
     if($('requireSerial').checked){
       const miss=items.filter(it=>!it.serialNumber);
       if(miss.length){
@@ -884,6 +1032,7 @@
     $('itemsBody').addEventListener('change', e=>{ if(e.target.classList && e.target.classList.contains('pk-price-in')) updateItemPrice(e.target.dataset.id, e.target.value); });
     $('itemsBody').addEventListener('keydown', e=>{ if(e.key==='Enter' && e.target.classList && e.target.classList.contains('pk-price-in')){ e.preventDefault(); e.target.blur(); } });
     $('itemsBody').addEventListener('click', e=>{ const b=e.target.closest && e.target.closest('.pk-del'); if(b) removeItemLine(b.dataset.id); });
+    if($('webList')) $('webList').addEventListener('click', e=>{ const b=e.target.closest && e.target.closest('.pk-web-item'); if(b) openWebOrder(b.dataset.code); });
     bindSettingsPersist();
     bindLeaveGuard();
   }
@@ -891,6 +1040,10 @@
   document.addEventListener('DOMContentLoaded', ()=>{
     if(!$('startBtn')) return;
     initScanner(); bind(); restoreFolder();
+    // Mở từ trang chi tiết đơn: /ui/packing?order=DH... -> mở đơn ngay khi bật camera
+    const qOrder=new URLSearchParams(location.search).get('order');
+    if(qOrder){ state.queuedOrder=qOrder.trim(); toast('Bấm "Bắt đầu hệ thống" để bật camera và mở đơn '+state.queuedOrder+'.','ok'); }
+    loadAwaiting(); setInterval(()=>{ if(!state.order) loadAwaiting(); }, 60000);
     const pm=pickMime(); $('codecName').textContent=pm.mime?pm.mime.split(';')[0].replace('video/',''):'—';
     // thử liệt kê camera sẵn (tên sẽ ẩn cho tới khi cấp quyền)
     if(navigator.mediaDevices && navigator.mediaDevices.enumerateDevices){ listDevices().catch(()=>{}); }

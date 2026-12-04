@@ -123,6 +123,26 @@
             transition: margin-left 0.3s cubic-bezier(0.4, 0, 0.2, 1);
         }
 
+        /* Không cho khung nội dung giãn theo bảng rộng (flex item mặc định min-width:auto),
+           để bảng nhiều cột cuộn ngang trong .table-responsive thay vì tràn ra ngoài màn hình. */
+        .oms-content-wrap,
+        .oms-main-content { min-width: 0; }
+
+        /* Thanh cuộn ngang của bảng: dày, dễ thấy và dễ kéo */
+        .table-responsive { scrollbar-width: auto; scrollbar-color: #94a3b8 #f1f5f9; }
+        .table-responsive::-webkit-scrollbar { height: 12px; }
+        .table-responsive::-webkit-scrollbar-track { background: #f1f5f9; border-radius: 6px; }
+        .table-responsive::-webkit-scrollbar-thumb { background: #94a3b8; border-radius: 6px; border: 2px solid #f1f5f9; }
+        .table-responsive::-webkit-scrollbar-thumb:hover { background: #64748b; }
+        .table-responsive::-webkit-scrollbar { width: 10px; }
+
+        /* Bảng dài không vượt quá màn hình: thanh cuộn ngang luôn nằm trong tầm nhìn
+           (không phải kéo xuống cuối bảng mới thấy), dòng tiêu đề được ghim khi cuộn dọc. */
+        .table-responsive { max-height: calc(100vh - 120px); }
+        .table-responsive > .table > thead th { position: sticky; top: 0; z-index: 3; }
+        .table-responsive > .table > thead th.sticky-col-1,
+        .table-responsive > .table > thead th.sticky-col-2 { z-index: 6; }
+
         /* ======================================================
            TRẠNG THÁI THU GỌN (COLLAPSED SIDEBAR) - HIỆU ỨNG MƯỢT
            ====================================================== */
@@ -668,7 +688,7 @@
         </div>
     </div>
 
-    <div class="flex-grow-1">
+    <div class="flex-grow-1 oms-content-wrap">
         <header class="oms-header position-fixed d-flex align-items-center justify-content-between px-4">
 
             <div class="d-flex align-items-center w-50">
@@ -1138,6 +1158,7 @@
             }
 
             function renderSearchResults(data, keyword) {
+                const escH = (s) => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
                 searchDropdown.innerHTML = '';
                 let hasResults = false;
 
@@ -1186,8 +1207,8 @@
                                 <div class="d-flex align-items-center">
                                     <i class="bi bi-person me-2 text-secondary"></i>
                                     <div>
-                                        <div class="fw-medium text-dark">${c.name}</div>
-                                        <div class="small text-muted">${c.phone}</div>
+                                        <div class="fw-medium text-dark">${escH(c.name)}</div>
+                                        <div class="small text-muted">${escH(c.phone)}</div>
                                     </div>
                                 </div>
                              </a>`;

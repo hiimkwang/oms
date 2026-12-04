@@ -6,6 +6,15 @@
 <body>
 <div th:fragment="content">
     <link rel="stylesheet" href="/css/packing.css">
+    <style>
+        .pk-web-item { display:block; width:100%; text-align:left; border:1px solid #e2e8f0; background:#fff; border-radius:8px;
+            padding:6px 8px; margin-bottom:6px; font-size:12px; color:#1e293b; cursor:pointer; }
+        .pk-web-item:hover { border-color:#3b82f6; background:#eff6ff; }
+        .pk-web-item.active { border-color:#16a34a; background:#f0fdf4; }
+        .pk-web-item .r1 { display:flex; justify-content:space-between; gap:6px; font-weight:600; }
+        .pk-web-item .r2 { color:#64748b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+        .pk-verify-tag { font-size:11px; font-weight:700; color:#0369a1; background:#e0f2fe; border-radius:8px; padding:2px 8px; }
+    </style>
 
     <div class="pk-shell">
         <!-- TOPBAR -->
@@ -14,7 +23,7 @@
                 <div class="ic"><i class="bi bi-camera-reels-fill"></i></div>
                 <div>
                     <h4>Đóng gói &amp; Quay video</h4>
-                    <div class="sub">Quét vận đơn → tự tạo đơn nháp → quét sản phẩm/serial → lưu video về máy</div>
+                    <div class="sub">Quét vận đơn → tự tạo đơn nháp → quét sản phẩm/serial → lưu video về máy. Đơn website: bấm đơn ở danh sách bên phải → quét vận đơn → soát hàng.</div>
                 </div>
             </div>
             <div class="d-flex align-items-center gap-2">
@@ -60,6 +69,17 @@
 
             <!-- CỘT PHẢI -->
             <div class="pk-rail">
+                <!-- Đơn website chờ đóng gói: bấm để mở đơn, quét vận đơn sẽ gắn vào đúng đơn này -->
+                <div class="pk-panel" id="webPanel">
+                    <div class="hd">
+                        <span class="t"><i class="bi bi-globe2"></i> Đơn website chờ đóng gói</span>
+                        <span class="pk-tag" id="webCount">0</span>
+                    </div>
+                    <div class="bd" style="padding-top:6px;padding-bottom:6px">
+                        <div id="webList" class="small text-muted" style="max-height:220px;overflow:auto">Đang tải…</div>
+                    </div>
+                </div>
+
                 <!-- Đơn -->
                 <div class="pk-panel">
                     <div class="hd">
