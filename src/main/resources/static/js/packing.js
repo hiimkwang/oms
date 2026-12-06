@@ -157,6 +157,9 @@
   }
 
   async function startSystem(){
+    // Chưa ghi được vào thư mục video thì KHÔNG cho chạy (trước đây lỗi ghi -> lặng lẽ "tải về" rồi vẫn báo đã lưu).
+    // Kiểm tra NGAY đầu cú bấm: trình duyệt chỉ cho hỏi quyền thư mục trong lúc người dùng vừa bấm nút.
+    if(!(await ensureFolderReady(true))) return;
     vPano=vPano||$('vPano'); vQr=vQr||$('vQr');
     const panoId=$('camPano').value, qrId=$('camQr').value;
     if(!panoId){ await listDevices(); if(!$('camPano').value){ diag("<span class='bad'>Chưa có camera để bắt đầu.</span>"); return; } }
@@ -192,8 +195,20 @@
     setState('ready','SẴN SÀNG QUÉT VẬN ĐƠN');
     $('scanDot').className='eye live'; $('scanText').textContent='đang dò vận đơn…';
     $('startBtn').disabled=true; $('stopSysBtn').disabled=false;
-    state.fpsTs=performance.now(); state.frames=0;
+    state.fpsTs=performance.now(); state.frames=0; state.lastFrameTs=performance.now();
+    // Camera bị rút / mất kết nối giữa chừng -> báo ngay (đang quay thì coi là quay hỏng)
+    [state.panoStream,state.qrStream].forEach(s=>{ if(s) s.getVideoTracks().forEach(t=>{ t.onended=()=>{
+      if(!state.running) return;
+      if(state.recording) recordingFailed('Camera bị ngắt kết nối (rút dây / camera tắt).');
+      else { errBeep(); toast('Camera bị ngắt kết nối — bấm "Tắt camera" rồi "Bắt đầu hệ thống" lại.','err'); }
+    }; }); });
     renderLoop();
+    // Bật lại camera khi đơn đang mở mà chưa có video (vừa tắt camera do lỗi quay) -> quay lại đơn đó từ đầu
+    if(state.order && !state.videoSaved && !state.unsaved && !state.recording){
+      state.recFail=null; hideVideoAlert(); startRecording(); setState('rec','ĐANG GHI');
+      toast('Đang quay lại đơn '+state.order.orderCode+' từ đầu — soát lại hàng trước camera.','ok');
+      return;
+    }
     // Đơn được chọn sẵn (mở từ trang chi tiết đơn / bấm đơn website trước khi bật camera) -> mở luôn
     if(state.queuedOrder && !state.order){
       const q=state.queuedOrder; state.queuedOrder=null;
@@ -210,7 +225,8 @@
   async function stopSystem(){
     // TẮT CAMERA = chỉ DỪNG & LƯU video, KHÔNG hoàn tất đơn.
     // Đơn vẫn mở để nhập liệu tiếp; khi xong người dùng bấm "Hoàn tất đơn".
-    const info = await stopAndSaveVideo();
+    let info=null, saveFailed=false;
+    try{ info = await stopAndSaveVideo('stop'); }catch(e){ saveFailed=true; }   // lỗi đã hiện bảng đỏ, video giữ trong máy để lưu lại
     state.running=false;
     cancelAnimationFrame(state.rafId);
     [state.panoStream,state.qrStream].forEach(s=>{ if(s) s.getTracks().forEach(t=>t.stop()); });
@@ -225,8 +241,8 @@
     $('skuInput').disabled=!hasOrder; $('serialInput').disabled=!hasOrder; $('saveRecipientBtn').disabled=!hasOrder;
     pctx.clearRect(0,0,panoCanvas.width,panoCanvas.height);
     $('qrFloat').style.display='none';
-    if(hasOrder){
-      toast('Đã tắt camera & lưu video'+(info?' ('+info+')':'')+'. Bạn nhập liệu tiếp rồi bấm "Hoàn tất đơn".','ok');
+    if(hasOrder && !saveFailed){
+      toast('Đã tắt camera'+(info?' & lưu video ('+info+')':'')+'. Bạn nhập liệu tiếp rồi bấm "Hoàn tất đơn".','ok');
       $('skuInput').focus();
     }
   }
@@ -285,6 +301,7 @@
     const pw=vPano.videoWidth, ph=vPano.videoHeight;
     if(panoCanvas.width!==pw){ panoCanvas.width=pw; panoCanvas.height=ph; recCanvas.width=pw; recCanvas.height=ph; }
     pctx.drawImage(vPano,0,0,pw,ph); drawOverlay(pctx,pw,ph);
+    if(vPano.currentTime!==state.lastCamTime){ state.lastCamTime=vPano.currentTime; state.lastFrameTs=performance.now(); }
 
     const useQr=state.qrStream && vQr.videoWidth>0;
     if(useQr){
@@ -322,41 +339,70 @@
   }
 
   /* ---------- Quay video (2 luồng riêng: toàn cảnh + cam QR) ---------- */
+  // NGUYÊN TẮC: video không ghi được / không lưu được thì PHẢI báo đỏ + chặn quét đơn tiếp,
+  // tuyệt đối không lặng lẽ bỏ qua rồi báo "đã hoàn tất" (lỗi 18/11–02/12/2026: nhiều đơn không có video).
   const VIDEO_BITRATE = 6_000_000; // ~6 Mbps: nét hơn hẳn mức 4 Mbps cũ
-  function newRecorder(canvasEl, chunksArr){
+  function newRecorder(canvasEl, chunksArr, isPano){
     const stream=canvasEl.captureStream(30);
     let rec;
     try{ rec=new MediaRecorder(stream, state.mime?{mimeType:state.mime,videoBitsPerSecond:VIDEO_BITRATE}:{videoBitsPerSecond:VIDEO_BITRATE}); }
     catch(e){ rec=new MediaRecorder(stream); }
-    rec.ondataavailable=e=>{ if(e.data.size>0) chunksArr.push(e.data); };
+    rec.ondataavailable=e=>{ if(e.data && e.data.size>0){ chunksArr.push(e.data); if(isPano) state.recBytes+=e.data.size; } };
+    rec.onerror=e=>{ if(isPano) recordingFailed('Trình ghi video báo lỗi'+(e && e.error && e.error.name ? ' ('+e.error.name+')' : '')+'.'); };
     rec.start(1000);
     return rec;
   }
   function startRecording(){
-    state.chunksPano=[]; state.chunksQr=[];
-    state.recorderPano=newRecorder(panoCanvas, state.chunksPano);
-    // Chỉ ghi cam QR riêng khi có camera QR thực sự đang chạy
-    const useQr = state.qrStream && vQr && vQr.videoWidth>0;
-    state.recorderQr = useQr ? newRecorder(qrCanvas, state.chunksQr) : null;
+    state.chunksPano=[]; state.chunksQr=[]; state.recBytes=0; state.recFail=null; state.stallWarned=false;
+    try{
+      state.recorderPano=newRecorder(panoCanvas, state.chunksPano, true);
+      // Chỉ ghi cam QR riêng khi có camera QR thực sự đang chạy
+      const useQr = state.qrStream && vQr && vQr.videoWidth>0;
+      state.recorderQr = useQr ? newRecorder(qrCanvas, state.chunksQr, false) : null;
+    }catch(e){
+      state.recording=true; state.recStartTs=Date.now();   // để recordingFailed dọn dẹp như đang quay
+      recordingFailed('Không bật được trình ghi video: '+(e && e.message || e));
+      return;
+    }
     state.recording=true; state.recStartTs=Date.now();
+    clearInterval(state.recWatch); state.recWatch=setInterval(checkRecording, 2000);
     const sec=parseInt($('autoStop').value,10);
     if(sec>0){ clearTimeout(state.autoStopTimer);
       // Tự DỪNG QUAY (lưu video) sau N giây, KHÔNG tự hoàn tất đơn -> vẫn cho nhập liệu tiếp.
-      state.autoStopTimer=setTimeout(()=>{ if(state.recording) stopAndSaveVideo().then(info=>{
-        if(state.order) toast('Đã tự dừng quay & lưu video'+(info?' ('+info+')':'')+'. Bấm "Hoàn tất đơn" khi xong.','ok');
-      }); }, sec*1000); }
+      state.autoStopTimer=setTimeout(()=>{ if(state.recording) stopAndSaveVideo('auto').then(info=>{
+        if(state.order && info) toast('Đã tự dừng quay & lưu video ('+info+'). Bấm "Hoàn tất đơn" khi xong.','ok');
+      }).catch(()=>{}); }, sec*1000); }
+  }
+  // Canh chừng lúc đang quay: không có dữ liệu -> hỏng (chặn); hình đứng -> cảnh báo to (video sẽ bị đứng hình đoạn đó)
+  function checkRecording(){
+    if(!state.recording){ clearInterval(state.recWatch); return; }
+    if(state.panoStream && !state.panoStream.getVideoTracks().some(t=>t.readyState==='live')){
+      recordingFailed('Camera toàn cảnh bị ngắt kết nối (rút dây / camera tắt / máy ngủ).');
+      return;
+    }
+    if(Date.now()-state.recStartTs>6000 && !state.recBytes){
+      recordingFailed('Đã quay 6 giây mà không có chút dữ liệu video nào (camera không ra hình, hoặc cửa sổ trạm bị thu nhỏ / che khuất).');
+      return;
+    }
+    const stall=performance.now()-(state.lastFrameTs||0);
+    if(stall>4000 && !state.stallWarned){
+      state.stallWarned=true; errBeep();
+      toast('⚠ Hình camera đang ĐỨNG (cửa sổ trạm bị thu nhỏ / chuyển tab?). Giữ trang đóng gói luôn hiện trên màn hình khi quay.','err');
+    }else if(stall<1000){ state.stallWarned=false; }
   }
   function stopOne(rec, chunksArr){
     return new Promise(resolve=>{
+      const done=()=>resolve(chunksArr.length ? new Blob(chunksArr,{type:state.mime||'video/webm'}) : null);
       if(!rec){ resolve(null); return; }
-      rec.onstop=()=>resolve(chunksArr.length ? new Blob(chunksArr,{type:state.mime||'video/webm'}) : null);
-      try{ rec.stop(); }catch(e){ resolve(null); }
+      if(rec.state==='inactive'){ done(); return; }
+      rec.onstop=done;
+      try{ rec.stop(); }catch(e){ done(); }
     });
   }
   // Trả về {pano:Blob|null, qr:Blob|null}
   async function stopRecording(){
     if(!state.recording){ return {pano:null, qr:null}; }
-    state.recording=false; clearTimeout(state.autoStopTimer);
+    state.recording=false; clearTimeout(state.autoStopTimer); clearInterval(state.recWatch);
     const [pano, qr] = await Promise.all([
       stopOne(state.recorderPano, state.chunksPano),
       stopOne(state.recorderQr, state.chunksQr)
@@ -364,27 +410,60 @@
     state.recorderPano=state.recorderQr=null;
     return {pano, qr};
   }
-
-  /* ---------- Lưu video vào thư mục máy ---------- */
-  async function saveVideoToFolder(blob, filename){
-    if(!blob){ return null; }
-    if(state.dirHandle){
-      try{
-        const perm=await state.dirHandle.requestPermission({mode:'readwrite'});
-        if(perm==='granted'){
-          const fh=await state.dirHandle.getFileHandle(filename,{create:true});
-          const w=await fh.createWritable(); await w.write(blob); await w.close();
-          return state.dirHandle.name + '/' + filename;
-        }
-      }catch(e){ console.warn('Ghi thư mục lỗi, chuyển sang tải về:',e); }
-    }
-    // Fallback: tải về thư mục Downloads
-    const url=URL.createObjectURL(blob); const a=document.createElement('a');
-    a.href=url; a.download=filename; document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(()=>URL.revokeObjectURL(url),10000);
-    return 'Downloads/'+filename;
+  // Quay hỏng giữa chừng: dừng ghi, báo đỏ, chặn quét tiếp tới khi quay lại được (hoặc chủ động bỏ video đơn này)
+  function recordingFailed(reason){
+    if(state.recFail) return;
+    state.recFail=reason;
+    if(state.recording){ stopRecording().catch(()=>{}); }
+    setState(state.running?'ready':'idle', 'LỖI QUAY VIDEO');
+    showVideoAlert();
   }
 
+  /* ---------- Lưu video vào thư mục máy ---------- */
+  function folderErrorText(e){
+    const n=e && e.name;
+    if(n==='QuotaExceededError') return 'Ổ đĩa đã ĐẦY — xoá bớt video cũ hoặc chọn thư mục ở ổ khác.';
+    if(n==='NotFoundError') return 'Thư mục lưu video đã bị xoá / đổi tên / rút ổ cắm ngoài — chọn lại thư mục.';
+    if(n==='NotAllowedError' || n==='SecurityError') return 'Trình duyệt không cho ghi vào thư mục — bấm "Lưu lại" và chọn "Cho phép".';
+    return (e && e.message) || String(e);
+  }
+  // Thư mục đã chọn + được phép ghi + ghi thử được. interactive=true: được hỏi quyền (chỉ gọi ngay trong cú bấm nút).
+  async function ensureFolderReady(interactive){
+    if(!window.showDirectoryPicker){ alert('Trình duyệt này không lưu được video vào thư mục. Hãy dùng Chrome hoặc Edge trên máy tính.'); return false; }
+    if(!state.dirHandle){
+      alert('Chưa chọn THƯ MỤC LƯU VIDEO.\n\nBấm "Chọn…" ở mục Thư mục lưu video (VD: D:\\VideoDongGoi) rồi bấm "Bắt đầu hệ thống" lại.');
+      return false;
+    }
+    try{
+      let perm=await state.dirHandle.queryPermission({mode:'readwrite'});
+      if(perm!=='granted' && interactive) perm=await state.dirHandle.requestPermission({mode:'readwrite'});
+      if(perm!=='granted') throw Object.assign(new Error('Chưa cho phép ghi vào thư mục "'+state.dirHandle.name+'".'), {name:'NotAllowedError'});
+      // Ghi thử 1 tệp nhỏ rồi xoá: phát hiện ổ đầy / thư mục đã mất ngay từ đầu ca
+      const fh=await state.dirHandle.getFileHandle('.kiem-tra-ghi.txt',{create:true});
+      const w=await fh.createWritable(); await w.write('ok '+new Date().toISOString()); await w.close();
+      try{ await state.dirHandle.removeEntry('.kiem-tra-ghi.txt'); }catch(_){}
+      $('folderName').value=state.dirHandle.name+' ✔';
+      return true;
+    }catch(e){
+      $('folderName').value=state.dirHandle.name+' ✖ chưa ghi được';
+      alert('KHÔNG GHI ĐƯỢC VIDEO VÀO THƯ MỤC "'+state.dirHandle.name+'"\n\n'+folderErrorText(e)
+        +'\n\nSửa xong rồi bấm "Bắt đầu hệ thống" lại (hoặc bấm "Chọn…" để chọn thư mục khác).');
+      return false;
+    }
+  }
+  // Ghi 1 video vào thư mục rồi ĐỌC LẠI kiểm tra đủ dung lượng. Lỗi -> ném lỗi (không còn tự "tải về" ngầm).
+  async function saveVideoToFolder(blob, filename, interactive){
+    if(!state.dirHandle) throw new Error('Chưa chọn thư mục lưu video.');
+    let perm=await state.dirHandle.queryPermission({mode:'readwrite'});
+    if(perm!=='granted' && interactive) perm=await state.dirHandle.requestPermission({mode:'readwrite'});
+    if(perm!=='granted') throw Object.assign(new Error('Chưa cho phép ghi vào thư mục.'), {name:'NotAllowedError'});
+    const fh=await state.dirHandle.getFileHandle(filename,{create:true});
+    const w=await fh.createWritable(); await w.write(blob); await w.close();
+    const f=await fh.getFile();
+    if(f.size!==blob.size) throw new Error('Tệp '+filename+' ghi ra bị thiếu ('+f.size+'/'+blob.size+' byte) — ổ đĩa đầy?');
+    return f.size;
+  }
+  function mb(n){ return (n/1048576).toFixed(1).replace('.',',')+' MB'; }
   /* ---------- API OMS ---------- */
   async function apiJSON(url, opts){
     const r=await fetch(url, Object.assign({headers:{'Content-Type':'application/json'}}, opts));
@@ -410,6 +489,7 @@
   async function startTrackingFlow(code, fromCamera){
     code=(code||'').trim(); if(code.length<3) return;
     if(state.order && code===state.order.trackingCode) return;
+    if(videoBlocked()){ state.lastTracking=code; errBeep(); showVideoAlert(); return; }   // video lỗi -> không nhận đơn mới
     if(!state.running){ toast('Hãy bấm "Bắt đầu hệ thống" (bật camera) trước khi tạo đơn.','err'); return; }
     // 0. Đang mở đơn đã xác nhận (đơn website) chưa có vận đơn -> GẮN vận đơn vào đơn này, không tạo đơn mới
     if(state.order && !state.order.editable && !state.order.trackingCode){
@@ -500,34 +580,159 @@
     }catch(e){ toast('Không tạo được đơn: '+e.message,'err'); }
   }
 
-  // Dừng quay + lưu video cho đơn hiện tại (KHÔNG đóng đơn). Idempotent: đã lưu rồi thì bỏ qua.
-  // Trả về chuỗi mô tả video đã lưu (vd "toàn cảnh + cam QR") hoặc null nếu không có gì để lưu.
-  async function stopAndSaveVideo(){
+  // Dừng quay + lưu video cho đơn hiện tại (KHÔNG đóng đơn). Đã lưu rồi thì bỏ qua.
+  // Trả về chuỗi mô tả video đã lưu; LỖI thì hiện bảng đỏ (video giữ trong máy để lưu lại) rồi ném lỗi cho nơi gọi dừng lại.
+  // after: 'finish' (đang Hoàn tất đơn -> lưu lại được thì tự hoàn tất tiếp) | 'stop' | 'auto'
+  async function stopAndSaveVideo(after){
     if(!state.order || state.videoSaved){ return null; }
+    if(state.unsaved){ state.unsaved.after=after||state.unsaved.after; showVideoAlert(); throw new Error('Video đơn trước chưa lưu được'); }
+    if(state.recFail){
+      if(after==='stop'){ return null; }            // tắt camera để bật lại: không có gì để lưu
+      showVideoAlert(); throw new Error(state.recFail);
+    }
     const order=state.order;
+    const wasRecording=state.recording;
     const {pano, qr}=await stopRecording();
     $('recTime').textContent='00:00';
-    if(!pano && !qr){ return null; }
-    const base=(order.trackingCode||order.orderCode).replace(/[^\w.-]/g,'_')+'_'+order.orderCode;
-    let panoName=null, qrName=null;
-    if(pano){ panoName=base+'_pano.'+state.ext; await saveVideoToFolder(pano, panoName); }
-    if(qr){ qrName=base+'_qr.'+state.ext; await saveVideoToFolder(qr, qrName); }
-    // Lưu đường dẫn dạng JSON (v2): tên 2 file + thư mục, để trang chi tiết đọc lại & merge.
-    if(panoName || qrName){
-      const meta={ v:2, dir:(state.dirHandle && state.dirHandle.name) || 'Downloads', pano:panoName, qr:qrName, ext:state.ext };
-      try{ await apiJSON(API+'/orders/'+order.orderCode+'/video',{method:'POST',body:JSON.stringify({videoPath:JSON.stringify(meta)})}); }catch(e){}
+    if(!wasRecording){
+      if(after==='stop') return null;
+      state.recFail='Đơn này CHƯA ĐƯỢC QUAY (camera chưa bật hoặc đã tắt trước khi quay).';
+      showVideoAlert(); throw new Error(state.recFail);
     }
-    state.videoSaved=true;
-    return [panoName&&'toàn cảnh', qrName&&'cam QR'].filter(Boolean).join(' + ');
+    if(!pano || !pano.size){
+      state.recFail='Video quay ra bị TRỐNG (camera không ra hình, hoặc cửa sổ trạm bị thu nhỏ / che khuất khi quay).';
+      showVideoAlert(); throw new Error(state.recFail);
+    }
+    const base=(order.trackingCode||order.orderCode).replace(/[^\w.-]/g,'_')+'_'+order.orderCode;
+    state.unsaved={ orderCode:order.orderCode, pano, qr: (qr && qr.size) ? qr : null,
+      panoName: base+'_pano.'+state.ext, qrName: (qr && qr.size) ? base+'_qr.'+state.ext : null,
+      ext: state.ext, panoDone:false, qrDone:false, posted:false, after: after||null };
+    return persistUnsaved(false);
+  }
+
+  // Ghi các tệp còn thiếu + báo OMS. Thành công -> xoá trạng thái chờ; lỗi -> bảng đỏ + ném lỗi.
+  async function persistUnsaved(interactive){
+    const u=state.unsaved; if(!u) return null;
+    try{
+      let size=0;
+      if(!u.panoDone){ size+=await saveVideoToFolder(u.pano, u.panoName, interactive); u.panoDone=true; }
+      if(u.qr && !u.qrDone){ size+=await saveVideoToFolder(u.qr, u.qrName, interactive); u.qrDone=true; }
+      if(!u.posted){
+        const meta={ v:2, dir:u.dir || state.dirHandle.name, pano:u.panoName, qr:u.qrName, ext:u.ext };
+        try{ await apiJSON(API+'/orders/'+encodeURIComponent(u.orderCode)+'/video',{method:'POST',body:JSON.stringify({videoPath:JSON.stringify(meta)})}); }
+        catch(e){ throw new Error('Video đã nằm trong thư mục nhưng OMS chưa ghi nhận ('+e.message+'). Kiểm tra mạng / đăng nhập lại rồi bấm "Lưu lại".'); }
+        u.posted=true;
+      }
+      state.unsaved=null; state.videoSaved=true; hideVideoAlert();
+      const info=[u.panoName&&'toàn cảnh', u.qrName&&'cam QR'].filter(Boolean).join(' + ')
+        + (size ? ' • '+mb(size) : '') + ' → '+(u.dir || state.dirHandle.name);
+      return info;
+    }catch(e){
+      u.error=folderErrorText(e);
+      setState(state.running?'ready':'idle','CHƯA LƯU ĐƯỢC VIDEO');
+      errBeep(); showVideoAlert();
+      throw e;
+    }
+  }
+
+  /* ---------- Bảng đỏ báo lỗi video (chặn quét đơn mới tới khi xử lý xong) ---------- */
+  function videoBlocked(){ return !!(state.unsaved || state.recFail); }
+  function hideVideoAlert(){ const el=$('pkVideoAlert'); if(el) el.remove(); }
+  function showVideoAlert(){
+    hideVideoAlert();
+    const u=state.unsaved, fail=state.recFail;
+    if(!u && !fail) return;
+    const el=document.createElement('div'); el.id='pkVideoAlert';
+    el.style.cssText='position:fixed;inset:0;z-index:3000;background:rgba(127,29,29,.55);display:flex;align-items:center;justify-content:center;padding:16px';
+    const title=u ? 'CHƯA LƯU ĐƯỢC VIDEO — đơn '+esc(u.orderCode) : 'KHÔNG QUAY ĐƯỢC VIDEO'+(state.order?' — đơn '+esc(state.order.orderCode):'');
+    const why=u ? esc(u.error||'Lỗi không rõ') : esc(fail);
+    const btns=u
+      ? `<button class="btn btn-danger fw-bold" data-act="retry"><i class="bi bi-arrow-repeat me-1"></i>Lưu lại</button>
+         <button class="btn btn-outline-danger" data-act="pick">Chọn thư mục khác rồi lưu</button>
+         <button class="btn btn-outline-secondary" data-act="download">Tải về máy (Downloads)</button>
+         <button class="btn btn-link text-secondary" data-act="drop">Bỏ video này</button>`
+      : `<button class="btn btn-danger fw-bold" data-act="rerecord"><i class="bi bi-record-circle me-1"></i>Quay lại từ đầu</button>
+         ${state.order ? '<button class="btn btn-link text-secondary" data-act="skip">Hoàn tất đơn KHÔNG có video</button>' : ''}`;
+    el.innerHTML=`<div style="background:#fff;border-radius:14px;max-width:640px;width:100%;border-top:8px solid #dc2626;box-shadow:0 20px 60px rgba(0,0,0,.35)">
+      <div class="p-4">
+        <div class="d-flex gap-3 align-items-start">
+          <i class="bi bi-camera-video-off-fill text-danger" style="font-size:2.4rem;line-height:1"></i>
+          <div class="flex-grow-1">
+            <div class="fw-bold text-danger fs-5">${title}</div>
+            <div class="mt-2">${why}</div>
+            <div class="small text-muted mt-2">Trạm sẽ <b>không nhận đơn mới</b> cho tới khi lỗi này được xử lý.</div>
+          </div>
+        </div>
+        <div class="d-flex flex-wrap gap-2 justify-content-end mt-4">${btns}</div>
+      </div></div>`;
+    el.addEventListener('click', ev=>{ const b=ev.target.closest('[data-act]'); if(b) onVideoAlertAction(b.dataset.act, b); });
+    document.body.appendChild(el);
+  }
+  async function onVideoAlertAction(act, btn){
+    const u=state.unsaved;
+    if(act==='retry' || act==='pick'){
+      if(!u) return;
+      if(act==='pick'){
+        try{ const h=await window.showDirectoryPicker({mode:'readwrite', startIn:'documents'});
+          state.dirHandle=h; $('folderName').value=h.name; await idbSet('dirHandle',h);
+          u.panoDone=false; u.qrDone=false; u.posted=false; u.dir=null;   // ghi lại toàn bộ vào thư mục mới
+        }catch(e){ if(e && e.name==='AbortError') return; u.error=folderErrorText(e); showVideoAlert(); return; }
+      }
+      btn.disabled=true;
+      try{ const info=await persistUnsaved(true); toast('Đã lưu video đơn '+u.orderCode+' ('+info+')','ok'); afterVideoResolved(u.after); }
+      catch(e){ /* bảng đỏ đã hiện lại với lý do mới */ }
+      return;
+    }
+    if(act==='download'){
+      if(!u) return;
+      // Bấm tay -> trình duyệt cho tải. Không kiểm tra được tệp trong Downloads nên ghi rõ thư mục "Downloads".
+      [[u.pano,u.panoName],[u.qr,u.qrName]].forEach(([b,n])=>{ if(!b) return;
+        const url=URL.createObjectURL(b); const a=document.createElement('a'); a.href=url; a.download=n;
+        document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),60000); });
+      u.panoDone=true; u.qrDone=true; u.dir='Downloads';
+      try{ const info=await persistUnsaved(false); toast('Đã tải video về Downloads — nhớ chép vào thư mục video ('+info+')','ok');
+        setTimeout(()=>afterVideoResolved(u.after), 1200); }   // chờ trình duyệt nhận lượt tải rồi mới hiện hộp xác nhận Hoàn tất
+      catch(e){}
+      return;
+    }
+    if(act==='drop'){
+      if(!u || !window.confirm('BỎ video đơn '+u.orderCode+'?\n\nĐơn này sẽ KHÔNG có video đóng gói (không có bằng chứng khi khách khiếu nại).')) return;
+      state.unsaved=null; state.videoSaved=true; hideVideoAlert();
+      toast('Đã bỏ video đơn '+u.orderCode+' — đơn này không có video.','err');
+      afterVideoResolved(u.after);
+      return;
+    }
+    if(act==='rerecord'){
+      if(!state.running || !state.panoStream || !state.panoStream.getVideoTracks().some(t=>t.readyState==='live')){
+        alert('Camera đang tắt / mất kết nối.\n\nBấm "Tắt camera" rồi "Bắt đầu hệ thống" lại — đơn đang mở sẽ được quay lại từ đầu.');
+        state.recFail=null; hideVideoAlert(); if(state.order) state.videoSaved=false;
+        return;
+      }
+      state.recFail=null; hideVideoAlert();
+      if(state.order){ state.videoSaved=false; startRecording(); setState('rec','ĐANG GHI'); toast('Đang quay lại đơn '+state.order.orderCode+' từ đầu — soát lại hàng trước camera.','ok'); }
+      else setState('ready','SẴN SÀNG QUÉT VẬN ĐƠN');
+      return;
+    }
+    if(act==='skip'){
+      if(!state.order || !window.confirm('Hoàn tất đơn '+state.order.orderCode+' mà KHÔNG có video đóng gói?\n\nKhông có bằng chứng nếu khách khiếu nại thiếu / sai hàng.')) return;
+      state.recFail=null; state.videoSaved=true; hideVideoAlert();
+      finishOrder();
+    }
+  }
+  function afterVideoResolved(after){
+    if(after==='finish' && state.order) finishOrder();
   }
 
   // HOÀN TẤT ĐƠN: lưu người nhận + đảm bảo video đã lưu, rồi đóng đơn & reset panel.
   // Trả về true nếu đơn đã được đóng, false nếu người dùng huỷ (còn thiếu quét)
   async function finishOrder(){
     if(!state.order){ return true; }
+    if(videoBlocked()){ errBeep(); showVideoAlert(); return false; }   // video đơn này / đơn trước đang lỗi
     // Chặn quên quét: đơn chưa có sản phẩm / còn thiếu serial -> hỏi lại trước khi đóng
     const warn=scanWarningText();
     if(warn && !window.confirm('⚠ '+warn.text+'\n\nBạn vẫn muốn HOÀN TẤT đơn này?')){ $('skuInput').focus(); return false; }
+    if(state.order.webAlert && !window.confirm('⚠ Cảnh báo từ website: '+state.order.webAlert
+        +'\n\nBạn vẫn muốn HOÀN TẤT đơn này (lưu video, chờ gửi)?')){ $('skuInput').focus(); return false; }
     // Flush ô đang gõ (vd giá vừa sửa) để lưu trước khi hoàn tất
     if(document.activeElement && document.activeElement.blur) document.activeElement.blur();
     // Tự lưu thông tin khách nếu người dùng đã nhập mà chưa bấm Lưu
@@ -539,7 +744,9 @@
         {method:'PUT',body:JSON.stringify(Object.assign({recipientName:nm,recipientPhone:ph,shippingAddress:ad}, orderInfoPayload()))}); }catch(e){}
     }
     // Nếu vẫn đang quay (chưa bấm Tắt camera) thì dừng & lưu video luôn; nếu đã lưu trước đó thì bỏ qua.
-    const savedInfo=await stopAndSaveVideo();
+    let savedInfo=null;
+    try{ savedInfo=await stopAndSaveVideo('finish'); }
+    catch(e){ return false; }   // chưa lưu được video -> KHÔNG đóng đơn; bảng đỏ đã hiện (Lưu lại xong sẽ tự hoàn tất)
     const order=state.order; state.order=null; state.pending=null; state.videoSaved=false; $('pendingBox').style.display='none';
     if(state.running){ setState('ready','SẴN SÀNG QUÉT VẬN ĐƠN'); }
     $('skuInput').disabled=true; $('serialInput').disabled=true; $('finishBtn').disabled=true; $('saveRecipientBtn').disabled=true;
@@ -557,6 +764,7 @@
   async function onSkuScanned(sku){
     sku=(sku||'').trim(); if(!sku) return;
     if(!state.order){ toast('Chưa có đơn. Hãy quét vận đơn trước.','err'); errBeep(); return; }
+    if(videoBlocked()){ errBeep(); showVideoAlert(); return; }   // đang không quay được -> soát hàng lúc này không có bằng chứng
     // Có khoảng trắng = chữ tự do (tên sản phẩm) -> không phải mã, chuyển sang tìm kiếm gợi ý
     if(/\s/.test(sku)){ await searchProducts(sku); return; }
     if($('requireSerial').checked){
@@ -688,7 +896,7 @@
       const data=await apiJSON(API+'/orders/'+encodeURIComponent(orderCode));
       const editable=data.editable!==false;
       state.order={orderCode:data.orderCode, trackingCode:trackingCode||data.trackingCode||'',
-        referenceCode:data.referenceCode||'', editable};
+        referenceCode:data.referenceCode||'', editable, webAlert:data.webAlert||'', webAlertDetail:data.webAlertDetail||''};
       state.verified={};
       state.videoSaved=false; state.lastTracking=state.order.trackingCode;
       savePendingOrder(); armBackTrap();
@@ -697,6 +905,11 @@
       setState('rec','ĐANG GHI');
       $('skuInput').disabled=false; $('serialInput').disabled=false; $('finishBtn').disabled=false; $('saveRecipientBtn').disabled=false;
       setReadOnlyMode(!editable, data);
+      if(data.webAlert){
+        $('orderCodeBox').insertAdjacentHTML('beforeend',' <span class="pk-alert-tag">⚠ '+esc(data.webAlert)+'</span>');
+        window.alert('⚠ ĐƠN NÀY CÓ CẢNH BÁO TỪ WEBSITE\n\n'+data.webAlert+(data.webAlertDetail?'\n\n'+data.webAlertDetail:'')
+          +'\n\nKiểm tra kỹ trước khi đóng gói / gửi hàng.');
+      }
       renderItems(data); startWarnTimer(); renderAwaiting();
       if(state.running && !state.recording) startRecording();
       if(editable){
@@ -744,7 +957,8 @@
     box.innerHTML=state.awaiting.map(a=>{
       const active=state.order && state.order.orderCode===a.orderCode;
       const cod=Number(a.codAmount||0);
-      const st=a.status==='DRAFT' ? ' • <span class="text-danger">Nháp (thiếu hàng?)</span>' : '';
+      const st=(a.status==='DRAFT' ? ' • <span class="text-danger">Nháp (thiếu hàng?)</span>' : '')
+        + (a.webAlert ? ' <span class="pk-alert-tag">⚠ '+esc(a.webAlert)+'</span>' : '');
       return `<button type="button" class="pk-web-item${active?' active':''}" data-code="${esc(a.orderCode)}">
         <span class="r1"><span>${esc(a.referenceCode||a.orderCode)}${st}</span><span>${payLabel(cod, a.paymentStatus, false)}</span></span>
         <span class="r2 d-block">${esc(a.customerName||'')} — ${esc((a.items||[]).join(', '))}</span></button>`;
@@ -752,6 +966,7 @@
   }
   async function openWebOrder(code){
     if(state.order && state.order.orderCode===code) return;
+    if(videoBlocked()){ errBeep(); showVideoAlert(); return; }
     if(!state.running){
       state.queuedOrder=code;
       toast('Bấm "Bắt đầu hệ thống" để bật camera — đơn '+code+' sẽ mở ngay.','ok');
@@ -804,6 +1019,8 @@
       if(!a || !state.order || state.leaveOk) return;
       const href=a.getAttribute('href')||'';
       if(!href || href.startsWith('#') || href.startsWith('javascript') || a.target==='_blank') return;
+      // Tải tệp (video tải về máy) không phải rời trang -> KHÔNG chặn (trước đây chặn nhầm khiến video "tải về" không bao giờ tới máy)
+      if(a.hasAttribute('download') || href.startsWith('blob:')) return;
       e.preventDefault(); e.stopPropagation();
       showLeaveBox({type:'href', href:a.href});
     }, true);
@@ -922,11 +1139,12 @@
     const rq=tx.objectStore('kv').get(k); rq.onsuccess=()=>res(rq.result); rq.onerror=()=>rej(rq.error); }); }
 
   async function pickFolder(){
-    if(!window.showDirectoryPicker){ alert('Trình duyệt không hỗ trợ chọn thư mục (cần Chrome/Edge). Video sẽ tải về Downloads.'); return; }
+    if(!window.showDirectoryPicker){ alert('Trình duyệt này không lưu được video vào thư mục. Hãy dùng Chrome hoặc Edge trên máy tính.'); return; }
     try{
       const h=await window.showDirectoryPicker({mode:'readwrite', startIn:'documents'});
       state.dirHandle=h; $('folderName').value=h.name;
       await idbSet('dirHandle',h);
+      if(await ensureFolderReady(true)) toast('Đã chọn thư mục lưu video: '+h.name+' (ghi thử thành công)','ok');
     }catch(e){
       if(e && e.name==='AbortError') return; // người dùng bấm Hủy
       alert('Không chọn được thư mục này (trình duyệt chặn ổ đĩa gốc và thư mục hệ thống như C:\\, Windows, Program Files).\n'
@@ -935,7 +1153,7 @@
   }
   async function restoreFolder(){
     try{ const h=await idbGet('dirHandle');
-      if(h){ state.dirHandle=h; $('folderName').value=h.name+' (xác nhận lại khi lưu)'; }
+      if(h){ state.dirHandle=h; $('folderName').value=h.name+' (kiểm tra khi Bắt đầu)'; }
     }catch(e){}
   }
 

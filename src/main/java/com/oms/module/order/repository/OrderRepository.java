@@ -18,7 +18,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 
     // Danh sách đơn có phân trang + lọc phía BACKEND (mã đơn, khách, kênh, khoảng ngày, trạng thái).
     String ORDER_FILTER =
-            "(:status IS NULL OR o.status = :status) AND " +
+            "(:status IS NULL OR o.status = :status OR (:status = 'WEB_ALERT' AND o.webAlert IS NOT NULL)) AND " +
             "(:channel IS NULL OR o.salesChannelCode = :channel) AND " +
             "(:start IS NULL OR o.createdAt >= :start) AND " +
             "(:end IS NULL OR o.createdAt <= :end) AND " +
@@ -37,7 +37,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 
     // Tổng lãi gộp (giá bán - giá vốn) * SL của các dòng thuộc đơn khớp bộ lọc
     @Query("SELECT COALESCE(SUM((d.unitPrice - d.costPrice) * d.quantity), 0) FROM OrderDetail d WHERE " +
-            "(:status IS NULL OR d.order.status = :status) AND " +
+            "(:status IS NULL OR d.order.status = :status OR (:status = 'WEB_ALERT' AND d.order.webAlert IS NOT NULL)) AND " +
             "(:channel IS NULL OR d.order.salesChannelCode = :channel) AND " +
             "(:start IS NULL OR d.order.createdAt >= :start) AND " +
             "(:end IS NULL OR d.order.createdAt <= :end) AND " +
@@ -81,6 +81,9 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 
     // Tìm đơn theo mã tham chiếu (đơn website "WEB-123", mã đơn sàn...)
     Optional<Order> findFirstByReferenceCodeOrderByCreatedAtDesc(String referenceCode);
+
+    // Số đơn đang có cảnh báo từ website chưa xử lý (số đỏ ở menu Đơn hàng)
+    long countByWebAlertIsNotNull();
 
     // Đơn của 1 kênh đang chờ đóng gói (chưa có video, chưa giao/hoàn thành/huỷ) - cho trạm đóng gói
     @Query("SELECT o FROM Order o WHERE o.salesChannelCode = :channel AND o.packingVideoPath IS NULL " +

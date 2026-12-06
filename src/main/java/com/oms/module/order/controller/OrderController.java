@@ -107,6 +107,21 @@ public class OrderController {
         return ResponseEntity.ok(order);
     }
 
+    // SỐ ĐƠN ĐANG CÓ CẢNH BÁO TỪ WEBSITE (số đỏ ở menu + tab "Cần xử lý")
+    @GetMapping("/web-alerts/count")
+    public ResponseEntity<Map<String, Object>> webAlertCount() {
+        return ResponseEntity.ok(Map.of("count", orderService.countWebAlerts()));
+    }
+
+    // GỠ CẢNH BÁO WEBSITE (người xử lý bấm "Đã xử lý"). Body tuỳ chọn: { "note": "..." }
+    @PostMapping("/{orderCode}/web-alert/resolve")
+    public ResponseEntity<Map<String, Object>> resolveWebAlert(@PathVariable String orderCode,
+                                                               @RequestBody(required = false) Map<String, Object> body) {
+        String note = body != null && body.get("note") != null ? body.get("note").toString() : null;
+        orderService.resolveWebAlert(orderCode, note);
+        return ResponseEntity.ok(Map.of("message", "Đã gỡ cảnh báo."));
+    }
+
     // SỬA ĐƠN HÀNG
     @PutMapping("/{orderCode}")
     public ResponseEntity<Order> updateOrder(@PathVariable String orderCode, @Valid @RequestBody OrderRequest request) {

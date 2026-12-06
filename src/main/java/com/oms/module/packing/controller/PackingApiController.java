@@ -86,6 +86,7 @@ public class PackingApiController {
             m.put("totalAmount", o.getTotalAmount());
             m.put("codAmount", o.getCodAmount());
             m.put("paymentStatus", o.getPaymentStatus());
+            m.put("webAlert", o.getWebAlert());
             m.put("createdAt", o.getCreatedAt());
             m.put("trackingCode", o.getTrackingCode());
             m.put("items", o.getDetails().stream()

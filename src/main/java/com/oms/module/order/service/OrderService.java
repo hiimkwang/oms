@@ -611,6 +611,44 @@ public class OrderService {
         return "Hệ thống";
     }
 
+    // ================= CẢNH BÁO TỪ WEBSITE =================
+
+    /**
+     * Gắn cảnh báo web lên đơn (nhãn đỏ ở danh sách + khung đỏ ở chi tiết đơn) và ghi lịch sử.
+     * @return true nếu là cảnh báo mới (để báo chuông); false nếu đơn đã mang đúng cảnh báo này rồi.
+     */
+    @Transactional
+    public boolean flagWebAlert(String orderCode, String label, String detail) {
+        Order order = orderRepository.findByOrderCode(orderCode).orElse(null);
+        if (order == null) return false;
+        if (label.equals(order.getWebAlert()) && java.util.Objects.equals(detail, order.getWebAlertDetail())) return false;
+        order.setWebAlert(label);
+        order.setWebAlertDetail(detail);
+        order.setWebAlertAt(LocalDateTime.now());
+        addActivityLog(order, "Cảnh báo từ website", label + ": " + detail);
+        orderRepository.save(order);
+        return true;
+    }
+
+    /** Người xử lý bấm "Đã xử lý" -> gỡ nhãn, ghi lịch sử ai gỡ (và ghi chú nếu có). */
+    @Transactional
+    public Order resolveWebAlert(String orderCode, String note) {
+        Order order = orderRepository.findByOrderCode(orderCode)
+                .orElseThrow(() -> new BusinessException("Không tìm thấy đơn hàng: " + orderCode));
+        if (order.getWebAlert() == null) return order;
+        String desc = "Gỡ cảnh báo \"" + order.getWebAlert() + "\"" + (note != null && !note.isBlank() ? " — " + note.trim() : "");
+        order.setWebAlert(null);
+        order.setWebAlertDetail(null);
+        order.setWebAlertAt(null);
+        addActivityLog(order, "Đã xử lý cảnh báo web", desc);
+        return orderRepository.save(order);
+    }
+
+    @Transactional(readOnly = true)
+    public long countWebAlerts() {
+        return orderRepository.countByWebAlertIsNotNull();
+    }
+
     private void addActivityLog(Order order, String action, String description) {
         OrderActivity activity = OrderActivity.builder().order(order).action(action).description(description).createdBy(getCurrentUser()).createdAt(LocalDateTime.now()).build();
         if (order.getActivities() == null) {

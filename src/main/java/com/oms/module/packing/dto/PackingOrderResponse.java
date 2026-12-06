@@ -30,6 +30,9 @@ public class PackingOrderResponse {
     private BigDecimal codAmount;
     /** PAID / UNPAID...: trạm hiện "CHƯA THANH TOÁN" cho đơn chuyển khoản chưa nhận tiền (COD = 0). */
     private String paymentStatus;
+    /** Cảnh báo từ website (VD web đã huỷ/hoàn tiền) -> trạm hiện đỏ, hỏi lại trước khi Hoàn tất. */
+    private String webAlert;
+    private String webAlertDetail;
     private List<Item> items;
 
     @Data
@@ -68,6 +71,8 @@ public class PackingOrderResponse {
                 .packingVideoPath(order.getPackingVideoPath())
                 .editable("DRAFT".equals(order.getStatus()) && !com.oms.module.packing.service.PackingService.isWebOrder(order))
                 .paymentStatus(order.getPaymentStatus())
+                .webAlert(order.getWebAlert())
+                .webAlertDetail(order.getWebAlertDetail())
                 .salesChannelCode(order.getSalesChannelCode())
                 .referenceCode(order.getReferenceCode())
                 .codAmount(order.getCodAmount())

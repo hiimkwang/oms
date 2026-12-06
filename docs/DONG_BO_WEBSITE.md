@@ -75,6 +75,26 @@ WooCommerce → Cài đặt → Nâng cao → Webhooks → **Thêm webhook**, l�
 Sửa `app.woo.enabled=true` → `systemctl restart OMS`. Trang Đồng bộ website sẽ hiện "Đang bật".
 Bấm **Đẩy toàn bộ tồn kho** một lần để web khớp số OMS ngay.
 
+## Cảnh báo trên đơn (không chỉ báo chuông)
+Khi web làm gì đó mà OMS không được tự xử lý, OMS **gắn nhãn đỏ lên chính đơn đó** (kèm 1 lần báo chuông):
+
+| Nhãn | Khi nào | Làm gì |
+|---|---|---|
+| Web đã huỷ đơn / Web đã hoàn tiền / Web: thanh toán thất bại | Web huỷ/hoàn tiền mà đơn OMS đã đóng gói, đang giao hoặc đã giao | Chưa gửi → giữ hàng lại, huỷ đơn OMS. Đã gửi → liên hệ khách/vận chuyển, hàng về thì tạo phiếu Trả hàng |
+| Web đã xoá đơn | Đơn bị đưa vào thùng rác trên web mà OMS còn giữ | Kiểm tra, khách không mua thì huỷ đơn OMS |
+| Web đã sửa đơn sau đóng gói | Web đổi sản phẩm/tiền sau khi OMS đã đóng gói | So đơn web, chưa gửi thì sửa đơn OMS cho khớp |
+| Đơn web cần kiểm tra | Đơn mới có sản phẩm chưa ghép (chưa trừ kho) hoặc tiền lệch web > 1.000đ | Ghép sản phẩm / trừ kho tay / kiểm tra tiền |
+| Web đã sửa đơn, OMS chưa cập nhật | Thử cập nhật 10 lần không được | Xử lý rồi bấm "Nhập đơn web" ở trang Đồng bộ website |
+
+Nhãn hiện ở:
+- **Menu Đơn hàng**: số đỏ + mục **Đơn cần xử lý** (chỉ hiện khi có đơn).
+- **Danh sách đơn**: tab **Cần xử lý**, nhãn đỏ dưới mã đơn và vạch đỏ đầu dòng.
+- **Chi tiết đơn**: khung đỏ ở đầu trang, ghi rõ việc cần làm.
+- **Trạm đóng gói**: nhãn đỏ trong danh sách đơn web chờ đóng gói. Mở đơn thì hiện hộp cảnh báo, bấm Hoàn tất thì hỏi lại.
+
+Xử lý xong thì bấm **Đã xử lý** ở khung đỏ, có thể ghi chú cách xử lý. Lịch sử đơn ghi ai gỡ, lúc nào.
+Đơn chuyển sang **Đã huỷ** hoặc **Hoàn trả** thì nhãn tự gỡ.
+
 ## Theo dõi hằng ngày
 Trang **Đồng bộ website**:
 - **Cần xử lý** (kèm chuông thông báo):

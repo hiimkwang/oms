@@ -117,10 +117,30 @@ public class Order {
     @Column(name = "packing_video_path", length = 500)
     private String packingVideoPath;
 
+    // Cảnh báo từ website (VD web huỷ/hoàn tiền sau khi đã đóng gói): nhãn đỏ trên đơn đến khi người xử lý bấm "Đã xử lý"
+    @Column(name = "web_alert", length = 100)
+    private String webAlert;
+
+    @Column(name = "web_alert_detail", length = 1000)
+    private String webAlertDetail;
+
+    @Column(name = "web_alert_at")
+    private LocalDateTime webAlertAt;
+
     @PrePersist
     protected void onCreate() {
         if (this.createdAt == null) {
             this.createdAt = LocalDateTime.now();
+        }
+    }
+
+    // Đơn đã huỷ / đã trả hàng = cảnh báo web coi như đã xử lý xong
+    @PreUpdate
+    protected void onUpdate() {
+        if (this.webAlert != null && ("CANCELLED".equals(this.status) || "RETURNED".equals(this.status))) {
+            this.webAlert = null;
+            this.webAlertDetail = null;
+            this.webAlertAt = null;
         }
     }
 }

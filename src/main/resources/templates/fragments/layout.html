@@ -589,7 +589,8 @@
 
             <li class="nav-item mb-1">
                 <a class="nav-link justify-content-between" data-bs-toggle="collapse" href="#menuOrder">
-                    <div class="d-flex align-items-center"><i class="bi bi-cart3 me-2"></i> <span>Đơn hàng</span></div>
+                    <div class="d-flex align-items-center"><i class="bi bi-cart3 me-2"></i> <span>Đơn hàng</span>
+                        <span class="badge bg-danger rounded-pill ms-2 web-alert-count d-none" title="Đơn có cảnh báo từ website cần xử lý">0</span></div>
                     <i class="bi bi-chevron-down small transition-transform"></i>
                 </a>
                 <div class="collapse" id="menuOrder">
@@ -597,6 +598,9 @@
                         <li><a href="/ui/orders/create" class="nav-link py-2 fs-6"><span>Tạo đơn hàng</span></a></li>
                         <li><a href="/ui/packing" class="nav-link py-2 fs-6"><span>Đóng gói &amp; quay video</span></a></li>
                         <li><a href="/ui/orders" class="nav-link py-2 fs-6"><span>Danh sách đơn hàng</span></a></li>
+                        <li class="web-alert-menu d-none"><a href="/ui/orders?tab=WEB_ALERT" class="nav-link py-2 fs-6 text-danger">
+                            <span><i class="bi bi-exclamation-triangle-fill me-1"></i>Đơn cần xử lý
+                            <span class="badge bg-danger rounded-pill ms-1 web-alert-count">0</span></span></a></li>
                         <li><a href="/ui/returns" class="nav-link py-2 fs-6"><span>Yêu cầu trả hàng</span></a></li>
                         <li><a href="/ui/reconciliation" class="nav-link py-2 fs-6"><span>Đối soát sàn TMĐT</span></a></li>
                     </ul>
@@ -1243,6 +1247,23 @@
                 }
             } catch (e) {
                 console.error("Lỗi lấy count:", e);
+            }
+            updateWebAlertCount();
+        }
+
+        // Số đơn có cảnh báo từ website chưa xử lý: số đỏ ở menu Đơn hàng + tab "Cần xử lý" (không trôi mất như chuông)
+        async function updateWebAlertCount() {
+            try {
+                const res = await fetch('/api/v1/orders/web-alerts/count');
+                if (!res.ok) return;
+                const n = (await res.json()).count || 0;
+                document.querySelectorAll('.web-alert-count').forEach(el => {
+                    el.innerText = n > 99 ? '99+' : n;
+                    if (!el.closest('.web-alert-menu')) el.classList.toggle('d-none', n === 0);
+                });
+                document.querySelectorAll('.web-alert-menu').forEach(el => el.classList.toggle('d-none', n === 0));
+            } catch (e) {
+                console.error("Lỗi lấy số đơn cần xử lý:", e);
             }
         }
 

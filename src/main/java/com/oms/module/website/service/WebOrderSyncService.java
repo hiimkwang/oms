@@ -193,11 +193,31 @@ public class WebOrderSyncService {
         int n = (sync.getAttempts() != null ? sync.getAttempts() : 0) + 1;
         sync.setAttempts(n);
         if (n == MAX_ATTEMPTS) {
-            notificationService.create("Đơn web #" + number + " đồng bộ lỗi nhiều lần",
-                    "Đã thử " + n + " lần không được: " + sync.getLastError()
-                            + ". OMS thôi tự thử lại; xử lý xong bấm \"Nhập đơn web\" ở trang Đồng bộ website.",
-                    Notification.NotificationType.ORDER,
-                    sync.getOrderCode() != null ? "/ui/orders/detail/" + sync.getOrderCode() : "/ui/settings/web-sync");
+            String msg = "Đã thử " + n + " lần không được: " + sync.getLastError()
+                    + ". OMS thôi tự thử lại; xử lý xong bấm \"Nhập đơn web\" ở trang Đồng bộ website.";
+            if (sync.getOrderCode() != null) {
+                alert(sync.getOrderCode(), number, "Web đã sửa đơn, OMS chưa cập nhật", msg);
+            } else {
+                notificationService.create("Đơn web #" + number + " đồng bộ lỗi nhiều lần", msg,
+                        Notification.NotificationType.ORDER, "/ui/settings/web-sync");
+            }
+        }
+    }
+
+    /**
+     * Gắn nhãn cảnh báo lên đơn OMS (hiện đỏ ở danh sách / chi tiết đơn / trạm đóng gói đến khi bấm "Đã xử lý")
+     * và báo chuông — chỉ báo chuông lần đầu, đơn đã mang đúng cảnh báo này thì thôi.
+     */
+    private void alert(String orderCode, String number, String label, String detail) {
+        boolean isNew = true;
+        try {
+            isNew = orderService.flagWebAlert(orderCode, label, detail);
+        } catch (Exception e) {
+            log.warn("Không gắn được cảnh báo web lên đơn {}: {}", orderCode, e.getMessage());
+        }
+        if (isNew) {
+            notificationService.create("Đơn web #" + number + ": " + label, detail,
+                    Notification.NotificationType.ORDER, "/ui/orders/detail/" + orderCode);
         }
     }
 
@@ -213,10 +233,13 @@ public class WebOrderSyncService {
             }
             if (existing.getPackingVideoPath() != null || SHIPPING.equals(st) || COMPLETED.equals(st)) {
                 // Hàng đã đóng gói / đang giao / đã giao: huỷ tự động sẽ cộng kho ảo và ghi hoàn tiền -> để người xử lý (Trả hàng)
-                String warn = "Web đã chuyển đơn sang \"" + status + "\" nhưng đơn OMS đã đóng gói/giao (" + st
-                        + ") — OMS không tự huỷ. Nếu hàng quay về, tạo phiếu Trả hàng.";
-                notificationService.create("Đơn web #" + number + " bị huỷ/hoàn tiền sau khi đã gửi", warn,
-                        Notification.NotificationType.ORDER, "/ui/orders/detail/" + existing.getOrderCode());
+                String label = "refunded".equals(status) ? "Web đã hoàn tiền"
+                        : "failed".equals(status) ? "Web: thanh toán thất bại" : "Web đã huỷ đơn";
+                String warn = label + " nhưng đơn OMS đã " + (existing.getPackingVideoPath() != null && !SHIPPING.equals(st)
+                        && !COMPLETED.equals(st) ? "đóng gói" : "giao/hoàn thành")
+                        + " — OMS không tự huỷ. Chưa gửi thì giữ hàng lại rồi huỷ đơn; đã gửi thì liên hệ khách/đơn vị vận chuyển,"
+                        + " hàng quay về thì tạo phiếu Trả hàng. Xong bấm \"Đã xử lý\".";
+                alert(existing.getOrderCode(), number, label, warn);
                 return new Result(id, number, Outcome.WARNING, existing.getOrderCode(), warn);
             }
             orderService.changeStatus(existing.getOrderCode(), CANCELLED);
@@ -226,8 +249,7 @@ public class WebOrderSyncService {
                 && !RETURNED.equals(existing.getStatus())) {
             String warn = "Đơn đã bị xoá (thùng rác) trên web nhưng đơn OMS vẫn còn (" + existing.getStatus()
                     + ") — kiểm tra rồi huỷ tay nếu khách không mua.";
-            notificationService.create("Đơn web #" + number + " bị xoá trên web", warn,
-                    Notification.NotificationType.ORDER, "/ui/orders/detail/" + existing.getOrderCode());
+            alert(existing.getOrderCode(), number, "Web đã xoá đơn", warn);
             return new Result(id, number, Outcome.WARNING, existing.getOrderCode(), warn);
         }
         if (WAITING_STATUSES.contains(status)) {
@@ -253,9 +275,8 @@ public class WebOrderSyncService {
             Order created = orderService.createOrder(req);
             String warn = joinOrNull(b.warnings());
             if (warn != null) {
-                // Đơn vẫn nhận (không lỡ đơn) nhưng có dòng chưa trừ kho... -> báo chuông để người xử lý biết
-                notificationService.create("Đơn web #" + number + " cần kiểm tra", warn,
-                        Notification.NotificationType.ORDER, "/ui/orders/detail/" + created.getOrderCode());
+                // Đơn vẫn nhận (không lỡ đơn) nhưng có dòng chưa trừ kho / tiền lệch -> gắn nhãn lên đơn + báo chuông
+                alert(created.getOrderCode(), number, "Đơn web cần kiểm tra", warn);
             }
             return new Result(id, number, Outcome.CREATED, created.getOrderCode(), warn);
         } catch (BusinessException e) {
@@ -293,10 +314,11 @@ public class WebOrderSyncService {
                 || nz(b.request().getAmountPaid()).compareTo(nz(existing.getAmountPaid())) != 0
                 || nz(b.request().getCodAmount()).compareTo(nz(existing.getCodAmount())) != 0;
         if (packed) {
-            return itemsChanged
-                    ? new Result(id, number, Outcome.WARNING, code,
-                    "Web đã đổi sản phẩm/tiền sau khi OMS đóng gói — OMS giữ nguyên, kiểm tra tay.")
-                    : new Result(id, number, Outcome.SKIPPED, code, null);
+            if (!itemsChanged) return new Result(id, number, Outcome.SKIPPED, code, null);
+            String warn = "Web đã đổi sản phẩm/tiền sau khi OMS đóng gói — OMS giữ nguyên đơn cũ. Mở đơn trên web so lại,"
+                    + " chưa gửi thì sửa đơn OMS cho khớp, đã gửi thì liên hệ khách. Xong bấm \"Đã xử lý\".";
+            alert(code, number, "Web đã sửa đơn sau đóng gói", warn);
+            return new Result(id, number, Outcome.WARNING, code, warn);
         }
         if (!itemsChanged && !paymentChanged
                 && Objects.equals(b.request().getShippingAddress(), existing.getShippingAddress())) {
