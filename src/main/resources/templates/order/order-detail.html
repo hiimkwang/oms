@@ -897,6 +897,8 @@
             if (!orderCode) return Toast.fire({icon: 'error', title: 'Lỗi ID đơn hàng!'});
             const isSuccess = await loadOrder();
             if (isSuccess) setupSearchProduct();
+            // Mở từ trạm đóng gói bằng nút "Sửa SP" -> vào thẳng chế độ sửa
+            if (isSuccess && new URLSearchParams(location.search).get('edit') === '1') toggleEditMode(true);
         });
 
         function formatDateTime(isoString) {

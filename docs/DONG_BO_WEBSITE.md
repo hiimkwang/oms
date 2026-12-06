@@ -23,6 +23,12 @@
 - Ở trang **chi tiết đơn** có nút **Đóng gói & quay video** mở thẳng đơn đó ở trạm.
 - Đơn web không sửa được sản phẩm/giá ở trạm, chỉ soát. Quét nhầm sản phẩm không có trong đơn → báo đỏ.
   Kể cả đơn web đang **Nháp** (thiếu hàng): sửa ở trang chi tiết đơn, không sửa ở trạm.
+- **Serial**: đơn chỉ có 1 loại sản phẩm thì quét serial thẳng vào ô Serial là được (không cần quét mã hộp trước);
+  lỡ quét serial vào ô Sản phẩm thì trạm hỏi "ghi là serial?". Đơn nhiều loại sản phẩm: quét mã hộp trước rồi quét serial.
+- Nút **Sửa SP** (cạnh "Mở đơn") mở trang sửa đơn ở tab mới để đổi sản phẩm / gõ serial tay; lưu xong quay lại tab
+  trạm, danh sách tự cập nhật, video vẫn quay tiếp. Đổi **sản phẩm** của đơn web trong OMS thì sửa đơn trên web cho
+  khớp, nếu không lần sau web cập nhật đơn có thể hiện nhãn "Web đã sửa đơn sau đóng gói" (chỉ sửa serial thì không sao).
+- Dòng phí / sản phẩm web chưa ghép hiện "— không quét", không tính là thiếu serial.
 - Đơn **chuyển khoản chưa nhận tiền** hiện chữ đỏ **CHƯA THANH TOÁN** trong danh sách chờ: chờ khách chuyển rồi hãy gửi.
 - Camera đọc được mã đầu tiên khi đơn web chưa có vận đơn → trạm **hỏi lại** "đây có phải mã vận đơn?" (bấm Huỷ nếu
   camera đọc nhầm mã hộp / serial). Mã vận đơn đã gắn thì không đổi được ở trạm.

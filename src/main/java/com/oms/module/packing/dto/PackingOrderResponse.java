@@ -44,6 +44,8 @@ public class PackingOrderResponse {
         private Integer quantity;
         private BigDecimal unitPrice;
         private String serialNumber;
+        /** Dòng tự do (phí, sản phẩm web chưa ghép): không có mã hàng OMS nên không quét/soát được. */
+        private boolean custom;
     }
 
     public static PackingOrderResponse from(Order order) {
@@ -57,6 +59,7 @@ public class PackingOrderResponse {
                         .quantity(d.getQuantity())
                         .unitPrice(d.getUnitPrice())
                         .serialNumber(d.getSerialNumber())
+                        .custom(Boolean.TRUE.equals(d.getIsCustom()))
                         .build());
             }
         }

@@ -781,6 +781,12 @@
         beep(); $('skuInput').value=''; $('serialInput').focus();
         updateScanWarning();
       }catch(e){
+        // Đơn soát: mã quét vào ô sản phẩm không phải mã hàng -> có thể là SERIAL quét nhầm ô
+        const only=state.order.editable===false ? onlySkuMissingSerial() : null;
+        if(only && window.confirm('Mã "'+sku+'" không phải mã sản phẩm.\n\nGhi mã này là SERIAL cho:\n'+itemName(only)+' ?')){
+          if(await verifyItem(only, sku)){ toast('Đã ghi serial '+sku+' cho '+itemName(only),'ok'); $('skuInput').value=''; }
+          $('skuInput').focus(); updateScanWarning(); return;
+        }
         errBeep(); $('pendingBox').style.display='block';
         $('pendingBox').innerHTML='<span class="text-danger">✗ '+esc(e.message)+'</span> — thử gõ tên sản phẩm để chọn từ gợi ý.';
         await searchProducts(sku);   // mã lạ / barcode lỗi -> gợi ý theo tên/SKU gần giống
@@ -810,11 +816,40 @@
   }
   // Số chiếc (chưa có serial) của 1 SKU trong đơn
   function unitsNeed(sku){ return (state.items||[]).filter(it=>it.sku===sku && !it.serialNumber).reduce((s,it)=>s+(it.quantity||0),0); }
-  function lineVerified(it){ return !!it.serialNumber || (state.verified[it.sku]||0) >= unitsNeed(it.sku); }
+  function lineVerified(it){ return !!it.serialNumber || !!it.custom || (state.verified[it.sku]||0) >= unitsNeed(it.sku); }
+  // SKU duy nhất trong đơn còn thiếu serial -> quét serial thẳng được, khỏi quét mã hộp trước
+  function onlySkuMissingSerial(){
+    const skus=[...new Set((state.items||[]).filter(it=>it.sku && !it.custom && !it.serialNumber).map(it=>it.sku))];
+    return skus.length===1 ? skus[0] : null;
+  }
+  function itemName(sku){ const it=(state.items||[]).find(x=>x.sku===sku); return it ? it.productName : sku; }
+  // Ghi serial cho đơn soát khi chưa quét mã sản phẩm: đơn chỉ còn 1 loại thiếu serial thì ghi luôn, không thì báo rõ
+  async function serialWithoutProduct(serial){
+    const sku=onlySkuMissingSerial();
+    if(sku){
+      const ok=await verifyItem(sku, serial);
+      if(ok) toast('Đã ghi serial '+serial+' cho '+itemName(sku),'ok');
+      return ok;
+    }
+    errBeep();
+    const real=(state.items||[]).filter(it=>it.sku && !it.custom);
+    toast(!real.length ? 'Đơn không có sản phẩm nào quét được (sản phẩm web chưa ghép) — bấm "Sửa SP" để chọn đúng sản phẩm và ghi serial'
+        : real.some(it=>!it.serialNumber) ? 'Đơn có nhiều loại sản phẩm chưa có serial — quét MÃ SẢN PHẨM (barcode hộp) trước, rồi quét serial'
+        : 'Các sản phẩm trong đơn đã có đủ serial. Cần đổi serial thì bấm "Sửa SP".','err');
+    return false;
+  }
   async function onSerialScanned(serial){
     serial=(serial||'').trim();
-    if(!state.pending){ // không có sản phẩm chờ -> bỏ qua
-      $('serialInput').value=''; $('skuInput').focus(); return; }
+    if(!state.pending){
+      if(!serial){ $('skuInput').focus(); return; }
+      if(!state.order){ errBeep(); toast('Chưa có đơn. Hãy quét vận đơn trước.','err'); $('serialInput').value=''; return; }
+      if(videoBlocked()){ errBeep(); showVideoAlert(); return; }
+      let ok;
+      if(state.order.editable===false) ok=await serialWithoutProduct(serial);
+      else { errBeep(); toast('Quét MÃ SẢN PHẨM (barcode hộp) trước, rồi mới quét serial','err'); ok=false; }
+      if(ok){ $('serialInput').value=''; $('skuInput').focus(); } else $('serialInput').select();
+      updateScanWarning(); return;
+    }
     const sku=state.pending.sku;
     state.pending=null; $('pendingBox').style.display='none';
     if(state.order && state.order.editable===false) await verifyItem(sku, serial||null);
@@ -842,7 +877,7 @@
     }else if(ro){
       body.innerHTML=data.items.map(it=>{
         const okLine=lineVerified(it);
-        const sn=it.serialNumber ? esc(it.serialNumber) : (okLine ? '✓ đã soát' : (needSn ? '⚠ thiếu serial' : 'chưa soát'));
+        const sn=it.serialNumber ? esc(it.serialNumber) : it.custom ? '— không quét' : (okLine ? '✓ đã soát' : (needSn ? '⚠ thiếu serial' : 'chưa soát'));
         return `<div class="pk-item${okLine ? '' : ' no-sn'}" data-id="${it.id}">
           <span class="nm">${esc(it.productName)}</span>
           <span class="qty">${it.quantity}</span>
@@ -925,6 +960,8 @@
   function setReadOnlyMode(ro, data){
     ['recipientName','recipientPhone','recipientAddr','pkReference'].forEach(id=>{ const el=$(id); if(el) el.readOnly=ro; });
     ['pkChannel','pkBranch'].forEach(id=>{ const el=$(id); if(el) el.disabled=ro; });
+    const ed=$('editOrderLink');
+    if(ed){ ed.classList.toggle('d-none', !ro); if(ro && data) ed.href='/ui/orders/detail/'+encodeURIComponent(data.orderCode)+'?edit=1'; }
     if(ro){
       $('saveRecipientBtn').disabled=true;
       $('recipientName').value=(data&&data.customerName)||'';
@@ -1185,6 +1222,22 @@
     $('pendingBox').style.display='none'; state.pending=null;
     renderItems({items:[],totalAmount:0});
     $('openOrderLink').classList.add('d-none');
+    if($('editOrderLink')) $('editOrderLink').classList.add('d-none');
+  }
+  // Quay lại trạm sau khi sửa đơn ở tab khác -> nạp lại sản phẩm/serial của đơn đang soát
+  async function refreshReadOnlyItems(){
+    if(!state.order || state.order.editable!==false || state.refreshing) return;
+    state.refreshing=true;
+    try{
+      const code=state.order.orderCode;
+      const data=await apiJSON(API+'/orders/'+encodeURIComponent(code));
+      if(state.order && state.order.orderCode===code){
+        const before=JSON.stringify((state.items||[]).map(it=>[it.sku,it.quantity,it.serialNumber]));
+        const after=JSON.stringify((data.items||[]).map(it=>[it.sku,it.quantity,it.serialNumber]));
+        renderItems(data);
+        if(before!==after) toast('Đơn vừa được sửa — đã cập nhật danh sách sản phẩm','ok');
+      }
+    }catch(e){} finally{ state.refreshing=false; }
   }
   function beep(){ if(!$('beepOn').checked) return; tone(1800,0.12); }
   function errBeep(){ tone(380,0.22); }
@@ -1253,6 +1306,7 @@
     if($('webList')) $('webList').addEventListener('click', e=>{ const b=e.target.closest && e.target.closest('.pk-web-item'); if(b) openWebOrder(b.dataset.code); });
     bindSettingsPersist();
     bindLeaveGuard();
+    window.addEventListener('focus', refreshReadOnlyItems);   // sửa đơn ở tab khác xong quay lại trạm
   }
 
   document.addEventListener('DOMContentLoaded', ()=>{
